@@ -1,0 +1,11 @@
+# SPDX-License-Identifier: GPL-2.0+
+
+choice
+	prompt "ARM64 processor core"
+	depends on ARCH_ARM64
+	default CPU_ARMV8_64
+
+config CPU_ARMV8_64
+	bool "ARMv8-A AArch64"
+
+endchoice

@@ -17,7 +17,7 @@ config APP_SRAM
 
 config EFEX
 	bool "Returning eFEX application"
-	depends on !ARCH_RISCV64
+	depends on !ARCH_RISCV64 && !ARCH_ARM64
 
 config APP_DRAM
 	bool "DRAM application"

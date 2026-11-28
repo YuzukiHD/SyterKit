@@ -30,6 +30,7 @@ jobs:
             build-essential \
             ca-certificates \
             curl \
+            gcc-aarch64-linux-gnu \
             gcc-arm-none-eabi \
             qemu-system-arm \
             qemu-user \
@@ -55,6 +56,7 @@ jobs:
 
       - name: Run tests
         env:
+          AARCH64_CROSS_COMPILE: aarch64-linux-gnu-
           ARM_CROSS_COMPILE: arm-none-eabi-
           O: ${{ runner.temp }}/syterkit-test
         run: make test

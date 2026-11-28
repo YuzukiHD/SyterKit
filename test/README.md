@@ -27,10 +27,13 @@ Run only host or QEMU cases with `make -C test host` or
 outside the source tree.
 
 Architecture cases run freestanding Linux-ABI ELF images with QEMU user mode.
-ARM cases require `qemu-arm` and `arm-none-eabi-gcc`. E907 cases use the
-Xuantie-900 ELF Newlib V3.2.0 toolchain and require `qemu-riscv32`. Set
-`ARM_CROSS_COMPILE` or `RISCV_CROSS_COMPILE` when a toolchain is not available
-on `PATH`.
+ARM cases require `qemu-arm` and `arm-none-eabi-gcc`. AArch64 cases require
+`qemu-system-aarch64`, `qemu-aarch64`, and `aarch64-linux-gnu-gcc`; the
+system-mode cases exercise the shared startup path, exception vectors, and
+frame-pointer backtrace at EL3. E907 cases use the Xuantie-900 ELF Newlib
+V3.2.0 toolchain and require `qemu-riscv32`. Set `ARM_CROSS_COMPILE`,
+`AARCH64_CROSS_COMPILE`, or `RISCV_CROSS_COMPILE` when a toolchain is not
+available on `PATH`.
 
 The CI toolchain archive is downloaded from:
 

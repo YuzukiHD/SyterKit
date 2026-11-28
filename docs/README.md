@@ -3,8 +3,9 @@
 ![SyterKit LOGO](assets/SyterKit%20LOGO_Thin.png)
 
 SyterKit is a bare-metal firmware framework and bootloader toolkit for Allwinner
-SoCs. It supports ARM and RISC-V targets, board bring-up, peripheral drivers,
-image loading, and booting operating systems from SD/eMMC and SPI flash.
+SoCs. It supports ARM32, AArch64, and RISC-V targets, board bring-up, peripheral
+drivers, image loading, and booting operating systems from SD/eMMC and SPI
+flash.
 
 This page covers the build workflow and the Allwinner boot image format. For
 subsystem details, see [Driver architecture](driver-model.md) and
@@ -31,7 +32,9 @@ sudo apt-get install -y build-essential gcc-arm-none-eabi flex bison \
 ```
 
 Boards running C906 or E907 cores require a RISC-V compiler that supports the
-CPU flags selected by Kconfig.
+CPU flags selected by Kconfig. AArch64 boards require an `aarch64-none-elf-` or
+`aarch64-linux-gnu-` cross compiler; pass it through `CROSS_COMPILE` when the
+default toolchain prefix is not installed.
 
 The checked-in Linux x86_64 dt2c distribution includes both the musl-static
 binary and matching headers. Initialize the submodule only when dt2c must be

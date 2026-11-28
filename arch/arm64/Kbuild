@@ -1,0 +1,10 @@
+# SPDX-License-Identifier: GPL-2.0+
+
+obj-$(CONFIG_APP_SRAM) += start.o
+
+obj-$(CONFIG_APP_DRAM) += start.o
+
+obj-y += timer.o cache.o mmu.o
+obj-y += memcmp.o memcpy.o memset.o
+obj-$(CONFIG_ARCH_EXCEPTION) += exception.o
+obj-$(CONFIG_BACKTRACE) += backtrace.o

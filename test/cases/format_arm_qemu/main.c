@@ -6,6 +6,14 @@
 
 #include <format.h>
 
+#ifdef FORMAT_RISCV64_TEST
+#define FORMAT_TEST_NAME "format_riscv64_qemu"
+#elif defined(FORMAT_ARM64_TEST)
+#define FORMAT_TEST_NAME "format_arm64_qemu"
+#else
+#define FORMAT_TEST_NAME "format_arm_qemu"
+#endif
+
 void qemu_puts(const char *text);
 void qemu_exit(int success);
 
@@ -77,13 +85,7 @@ void test_boot(void)
 {
 	int passed = 1;
 
-	qemu_puts("TEST START "
-#ifdef FORMAT_RISCV64_TEST
-		  "format_riscv64_qemu"
-#else
-		  "format_arm_qemu"
-#endif
-		  "\n");
+	qemu_puts("TEST START " FORMAT_TEST_NAME "\n");
 	passed &= run_case("sign-width", "-0007", "%+05d", -7);
 	passed &= run_case("alternate-hex", "0x00002a", "%#08x", 42U);
 	passed &= run_case("string-precision", "abcdef|abc", "%.6s|%.3s", "abcdef", "abcdef");
@@ -97,15 +99,9 @@ void test_boot(void)
 	passed &= run_case("size-value", "123456", "%zu", (size_t)123456U);
 	passed &= run_pointer_case();
 	if (passed) {
-		qemu_puts("TEST PASS "
-#ifdef FORMAT_RISCV64_TEST
-			  "format_riscv64_qemu"
-#else
-			  "format_arm_qemu"
-#endif
-			  "\n");
+		qemu_puts("TEST PASS " FORMAT_TEST_NAME "\n");
 		qemu_exit(1);
 	}
-	qemu_puts("TEST FAIL format_arm_qemu\n");
+	qemu_puts("TEST FAIL " FORMAT_TEST_NAME "\n");
 	qemu_exit(0);
 }

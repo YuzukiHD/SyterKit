@@ -185,10 +185,10 @@ while IFS= read -r defconfig; do
 	variant="${defconfig##*/}"
 	variant="${variant%_defconfig}"
 	mode="${variant##*_}"
-	arch_count="$(sed -n -E '/^CONFIG_ARCH_(ARM32|RISCV32|RISCV64)=y$/p' \
+	arch_count="$(sed -n -E '/^CONFIG_ARCH_(ARM32|ARM64|RISCV32|RISCV64)=y$/p' \
 		"${defconfig}" | wc -l)"
 	core_count="$(sed -n -E \
-		'/^CONFIG_(CPU_(CORTEX_A7|ARMV8|ARMV8_2)|ARCH_CPU_(E907|C907|C906))=y$/p' \
+		'/^CONFIG_(CPU_(CORTEX_A7|ARMV8|ARMV8_2|ARMV8_64)|ARCH_CPU_(E907|C907|C906))=y$/p' \
 		"${defconfig}" | wc -l)"
 	build_mode_count="$(sed -n -E \
 		'/^CONFIG_BUILD_(RELEASE|DEBUG|TRACE)=y$/p' \

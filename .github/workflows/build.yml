@@ -31,6 +31,7 @@ jobs:
             ca-certificates \
             curl \
             flex \
+            gcc-aarch64-linux-gnu \
             gcc-arm-none-eabi \
             libncurses-dev \
             pkg-config \
@@ -80,6 +81,7 @@ jobs:
       - name: Build all board configurations
         env:
           ARM_CROSS_COMPILE: arm-none-eabi-
+          AARCH64_CROSS_COMPILE: aarch64-linux-gnu-
           O: ${{ runner.temp }}/syterkit-build
         run: |
           set -euo pipefail
@@ -87,6 +89,8 @@ jobs:
             make "O=${O}" "${name}"
             if grep -q '^CONFIG_ARCH_RISCV' "${O}/.config"; then
               cross="${RISCV_CROSS_COMPILE}"
+            elif grep -q '^CONFIG_ARCH_ARM64' "${O}/.config"; then
+              cross="${AARCH64_CROSS_COMPILE}"
             else
               cross="${ARM_CROSS_COMPILE}"
             fi

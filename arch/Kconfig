@@ -43,6 +43,7 @@ config BACKTRACE_ADDRESS_BITS
 	default 32
 
 source "arch/arm/Kconfig"
+source "arch/arm64/Kconfig"
 source "arch/riscv/Kconfig"
 
 config ARCH_DCACHE
@@ -83,8 +84,9 @@ endchoice
 
 config ARCH_EXCEPTION
 	bool "Enable exception handling"
-	depends on ARCH_ARM || ARCH_RISCV
+	depends on ARCH_ARM || ARCH_ARM64 || ARCH_RISCV
 	default ARCH_ARM
+	default ARCH_ARM64
 	default ARCH_RISCV
 	help
 	  Install the architecture trap entry and dispatch interrupts through the
