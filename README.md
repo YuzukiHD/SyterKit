@@ -34,6 +34,7 @@ Run `make list-defconfigs` for the authoritative list in your checkout. Board-sp
 | [LonganPi 3H](https://wiki.sipeed.com/hardware/zh/longan/H618/lpi3h/1_intro.html) | H618 | 4 × Cortex-A53 | `longanpi-3h_sram_defconfig` |
 | Avaota A1 | T527/A527 | 8 × Cortex-A55 | `avaota-a1_sram_defconfig` |
 | Radxa Cubie A7A | A733 | 6 × Cortex-A55 + 2 × Cortex-A76 | `radxa-cubie-a7a_sram_defconfig` |
+| Radxa Cubie A7A2 | A735 | 6 × Cortex-A55 + 2 × Cortex-A76 | `radxa-cubie-a7a2_sram_defconfig` |
 | Avaota F1 | V821 | Xuantie E907 + Andes A27L2 | `avaota-f1_sram_defconfig` |
 | Avaota F2 | V861 | Xuantie E907 + 2 × Xuantie C907 | `avaota-f2_sram_defconfig` |
 | Avaota M1 | A537 | 6 × Cortex-A53 + 2 × Cortex-A73 | `avaota-m1_sram_defconfig` |

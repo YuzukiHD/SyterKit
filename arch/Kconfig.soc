@@ -27,6 +27,9 @@ config SOC_SUN55IW6
 config SOC_SUN60IW2
 	bool
 
+config SOC_SUN60IW3
+	bool
+
 config SOC_SUN65IW1
 	bool
 

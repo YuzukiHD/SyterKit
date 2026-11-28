@@ -13,6 +13,7 @@ obj-$(CONFIG_SOC_SUN50IW10) += clk-sun50iw10.o
 obj-$(CONFIG_SOC_SUN55IW3) += clk-sun55iw3.o
 obj-$(CONFIG_SOC_SUN55IW6) += clk-sun55iw6.o
 obj-$(CONFIG_SOC_SUN60IW2) += clk-sun60iw2.o
+obj-$(CONFIG_SOC_SUN60IW3) += clk-sun60iw3.o
 obj-$(CONFIG_SOC_SUN65IW1) += clk-sun65iw1.o
 obj-$(CONFIG_SOC_SUN8IW20) += clk-sun8iw20.o
 obj-$(CONFIG_SOC_SUN8IW21) += clk-sun8iw21.o

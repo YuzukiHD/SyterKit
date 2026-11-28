@@ -11,4 +11,13 @@ config DRIVER_UFS_HOST_SUN60IW2
 	help
 	  Use the Sun60IW2P1 BGR-based UFS CCU and PHY sequence.
 
+config DRIVER_UFS_HOST_SUN60IW3
+	bool "Sun60IW3P1"
+	depends on SOC_SUN60IW3
+	select DRIVER_SID
+	help
+	  Use the Sun60IW3P1 BGR-based UFS CCU and PHY sequence. The A735
+	  eFuse calibration layout packs the two PHY words differently from
+	  Sun60IW2P1.
+
 endchoice
