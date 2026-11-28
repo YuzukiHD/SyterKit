@@ -17,7 +17,7 @@ target_name := $(board)
 platform_dir := boards/$(board)
 endif
 
-arch_dir := $(if $(CONFIG_ARCH_ARM32),arm,riscv)
+arch_dir := $(call unquote,$(CONFIG_ARCH_DIR))
 arch_inc := arch/$(arch_dir)/include
 include_dirs := include $(arch_inc)
 
@@ -96,4 +96,5 @@ endif
 export srctree objtree board soc target_name platform_dir arch_dir app_mode apps
 export build_inputs
 export CC AR LD NM OBJCOPY OBJDUMP SIZE HOSTCC RM
-export KBUILD_CPPFLAGS KBUILD_CFLAGS KBUILD_AFLAGS KBUILD_LDFLAGS
+export KBUILD_CPPFLAGS KBUILD_CFLAGS KBUILD_AFLAGS KBUILD_LDFLAGS \
+	KBUILD_IMAGE_LDFLAGS

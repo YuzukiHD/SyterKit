@@ -28,8 +28,8 @@ endif
 image_worker := $(srctree)/scripts/Makefile.image
 link_prerequisites := $(image_worker) $(common_builtins) $(app_builtin) \
 	$(platform_libs) $(app_rust_input)
-link_flags := $(KBUILD_CFLAGS) -nostdlib -Wl,--gc-sections \
-	-Wl,-z,noexecstack $(rust_ffi_linker_flags)
+link_flags := $(KBUILD_CFLAGS) $(KBUILD_IMAGE_LDFLAGS) -nostdlib \
+	-Wl,--gc-sections -Wl,-z,noexecstack $(rust_ffi_linker_flags)
 link_objects := $(common_builtins) $(app_builtin) $(platform_libs)
 
 .PHONY: all

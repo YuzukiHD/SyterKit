@@ -53,7 +53,7 @@ endif
 
 image_root := $(objtree)/build/$(target_name)/$(app_mode)
 image_rel_root := build/$(target_name)/$(app_mode)
-backtrace_address_bits := $(if $(CONFIG_ARCH_RISCV64),64,32)
+backtrace_address_bits := $(CONFIG_BACKTRACE_ADDRESS_BITS)
 fel_lds := $(image_root)/link_fel.ld
 bin_lds := $(image_root)/link_bin.ld
 efex_lds := $(image_root)/efex.lds

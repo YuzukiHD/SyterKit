@@ -16,6 +16,9 @@ config ARCH_ARM32
 	select ARCH_ARM
 	bool "ARM 32-bit"
 
+config ARCH_ARM64
+	bool "ARM 64-bit"
+
 config ARCH_RISCV32
 	select ARCH_RISCV
 	bool "RISC-V 32-bit"
@@ -25,6 +28,19 @@ config ARCH_RISCV64
 	bool "RISC-V 64-bit"
 
 endchoice
+
+# Hidden architecture metadata. These symbols have no prompt, so they are
+# derived from the architecture choice above and cannot be edited by users.
+config ARCH_DIR
+	string
+	default "arm" if ARCH_ARM
+	default "arm64" if ARCH_ARM64
+	default "riscv"
+
+config BACKTRACE_ADDRESS_BITS
+	int
+	default 64 if ARCH_ARM64 || ARCH_RISCV64
+	default 32
 
 source "arch/arm/Kconfig"
 source "arch/riscv/Kconfig"
