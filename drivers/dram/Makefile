@@ -12,6 +12,7 @@ obj-$(CONFIG_SOC_SUN50IW10) += dram-sun50iw10.o
 obj-$(CONFIG_SOC_SUN55IW3) += dram-sun55iw3.o
 obj-$(CONFIG_SOC_SUN55IW6) += dram-sun55iw6.o
 obj-$(CONFIG_SOC_SUN60IW2) += dram-sun60iw2.o
+obj-$(CONFIG_SOC_SUN60IW3) += dram-sun60iw3.o
 obj-$(CONFIG_SOC_SUN65IW1) += dram-sun65iw1.o
 obj-$(CONFIG_SOC_SUN8IW20) += dram-sun8iw20.o
 obj-$(CONFIG_SOC_SUN8IW21) += dram-sun8iw21.o

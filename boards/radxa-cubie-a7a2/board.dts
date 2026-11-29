@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0+
 /dts-v1/;
 
+#include <dt-bindings/dram/dram-param.h>
 #include <dt-bindings/gpio/sunxi-gpio.h>
 #include <dt-bindings/soc/sun60iw3.h>
 
@@ -12,14 +13,55 @@
 
 	aliases {
 		sid0 = &sid0;
+		dram0 = &dram0;
 		gpio0 = &pio;
 		i2c0 = &i2c0;
 		mmc0 = &mmc0;
+		rtc0 = &rtc0;
 		ufs0 = &ufs0;
 	};
 
 	chosen {
 		stdout-path = &uart0;
+	};
+
+	dram0: dram-controller {
+		compatible = "allwinner,sunxi-dram";
+		allwinner,dram-base = <0x40000000>;
+		allwinner,dram-parameters =
+			<0x00000708>,
+			<SUNXI_DRAM_LPDDR5>,
+			<0x0e0e0e0e>,
+			<0x0f0f0f0f>,
+			<0xec030e0f>,
+			<0x00000000>,
+			<0x0000a10a>,
+			<0x00001001>,
+			<0x00000000>,
+			<0x00000000>,
+			<0x00000000>,
+			<0x00000006>,
+			<0x00000000>,
+			<0x00000000>,
+			<0x00000000>,
+			<0x00000012>,
+			<0x00000044>,
+			<0x00000000>,
+			<0x00000034>,
+			<0x00000000>,
+			<0x00000086>,
+			<0x00000000>,
+			<0x00004040>,
+			<0x00000000>,
+			<0x11080503>,
+			<0x00003800>,
+			<0x00003514>,
+			<0x325f0000>,
+			<0x00000000>,
+			<0x00000000>,
+			<0x00010065>,
+			<0x00000000>;
+		status = "okay";
 	};
 
 	pio: pinctrl@2000000 {
@@ -81,6 +123,12 @@
 		sid0: efuse@3006000 {
 			compatible = "allwinner,sunxi-sid";
 			reg = <SUNXI_SID_BASE 0x400>;
+			status = "okay";
+		};
+
+		rtc0: rtc@7090100 {
+			compatible = "allwinner,sunxi-rtc";
+			reg = <SUNXI_RTC_DATA_BASE 0x100>;
 			status = "okay";
 		};
 

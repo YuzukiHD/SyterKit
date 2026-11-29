@@ -279,10 +279,16 @@ void sunxi_clk_init(void)
  * fed by APB_UART, which the Boot ROM may leave disabled when the payload is
  * entered through FEL.  Select the 24 MHz system clock with a divide-by-one
  * factor and force the master gate on, matching the vendor clock tree.
+ *
+ * The R_CCU bus is also moved to the fixed 24 MHz REFPLL so peripherals
+ * behind it, such as R_TWI0, see the rate their device tree describes.
  */
 void sunxi_clk_preinit(void)
 {
 	uint32_t value;
+
+	set_pll_parent();
+	set_apbs1_parent();
 
 	value = read32(SUNXI_CCU_BASE + APB_UART_CLK_REG);
 	value &= ~(APB_UART_CLK_SRC_SEL_MASK | APB_UART_CLK_FACTOR_M_MASK);
