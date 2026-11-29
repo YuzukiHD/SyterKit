@@ -7,3 +7,4 @@ obj-$(CONFIG_DRIVER_GPIO_V2) += gpio-v2.o
 obj-$(CONFIG_DRIVER_GPIO_V2_POW) += gpio-v2.o gpio-v2-pow.o
 obj-$(CONFIG_DRIVER_GPIO_V3) += gpio-v3.o
 obj-$(CONFIG_DRIVER_GPIO_V4) += gpio-v4.o
+obj-$(CONFIG_DRIVER_GPIO_V5) += gpio-v5.o

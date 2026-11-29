@@ -21,6 +21,9 @@ config DRIVER_GPIO_V3
 config DRIVER_GPIO_V4
 	bool "GPIO controller v4"
 
+config DRIVER_GPIO_V5
+	bool "GPIO controller v5"
+
 endchoice
 
 choice
@@ -28,7 +31,8 @@ choice
 	default DRIVER_GPIO_LOG_TRACE if BUILD_TRACE
 	default DRIVER_GPIO_LOG_DEBUG if BUILD_DEBUG
 	default DRIVER_GPIO_LOG_GLOBAL
-	depends on DRIVER_GPIO_V1 || DRIVER_GPIO_V2 || DRIVER_GPIO_V2_POW || DRIVER_GPIO_V3 || DRIVER_GPIO_V4
+	depends on DRIVER_GPIO_V1 || DRIVER_GPIO_V2 || DRIVER_GPIO_V2_POW || DRIVER_GPIO_V3 || DRIVER_GPIO_V4 || \
+		DRIVER_GPIO_V5
 
 config DRIVER_GPIO_LOG_GLOBAL
 	bool "Inherit global log level"

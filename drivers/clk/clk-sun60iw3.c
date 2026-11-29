@@ -273,6 +273,31 @@ void sunxi_clk_init(void)
 }
 
 /**
+ * @brief Prepare clocks that must be running before the main clock init.
+ *
+ * The UART module gate alone is not enough on this SoC: the bus clock is
+ * fed by APB_UART, which the Boot ROM may leave disabled when the payload is
+ * entered through FEL.  Select the 24 MHz system clock with a divide-by-one
+ * factor and force the master gate on, matching the vendor clock tree.
+ */
+void sunxi_clk_preinit(void)
+{
+	uint32_t value;
+
+	value = read32(SUNXI_CCU_BASE + APB_UART_CLK_REG);
+	value &= ~(APB_UART_CLK_SRC_SEL_MASK | APB_UART_CLK_FACTOR_M_MASK);
+	write32(SUNXI_CCU_BASE + APB_UART_CLK_REG, value);
+
+	value = read32(SUNXI_CCU_BASE + APB_UART_MAT_CLK_GATE_EN_REG);
+	value |= APB_UART_MAT_GATE_SW_EN;
+	value &= ~APB_UART_MAT_GATE_AUTO_EN;
+	write32(SUNXI_CCU_BASE + APB_UART_MAT_CLK_GATE_EN_REG, value);
+
+	pr_debug("APB UART clk = 0x%08x, gate = 0x%08x\n", read32(SUNXI_CCU_BASE + APB_UART_CLK_REG),
+		 read32(SUNXI_CCU_BASE + APB_UART_MAT_CLK_GATE_EN_REG));
+}
+
+/**
  * @brief Reset the SoC clocks to their default state.
  *
  * No clock reset is required on sun60iw3, so this is an empty stub.

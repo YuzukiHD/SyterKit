@@ -40,6 +40,17 @@
 
 #define R_CCU_APBS1_REG (SUNXI_R_PRCM_BASE + 0x0010)
 
+/* APB UART parent clock: 24 MHz source divided by one. */
+#define APB_UART_CLK_REG 0x00000538
+#define APB_UART_CLK_SRC_SEL_SHIFT 24
+#define APB_UART_CLK_SRC_SEL_MASK (0x7U << APB_UART_CLK_SRC_SEL_SHIFT)
+#define APB_UART_CLK_FACTOR_M_MASK 0x1fU
+
+/* APB UART master clock gate: software force enable and automatic gating. */
+#define APB_UART_MAT_CLK_GATE_EN_REG 0x000005c8
+#define APB_UART_MAT_GATE_SW_EN BIT(16)
+#define APB_UART_MAT_GATE_AUTO_EN BIT(0)
+
 #define HOSC_19_2M (1U << 14)
 #define HOSC_26M (1U << 15)
 #define RTC_XO_CONTROL0_REG (SUNXI_RTC_BASE + 0x160)
