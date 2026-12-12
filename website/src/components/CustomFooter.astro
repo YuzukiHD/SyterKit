@@ -1,0 +1,45 @@
+---
+import Default from '@astrojs/starlight/components/Footer.astro';
+import type { Props } from '@astrojs/starlight/props';
+---
+
+<Default {...Astro.props} />
+
+<script>
+  import mermaid from 'mermaid';
+
+  async function renderMermaidDiagrams() {
+    const theme = document.documentElement.dataset.theme === 'dark' ? 'dark' : 'default';
+    mermaid.initialize({
+      startOnLoad: false,
+      theme,
+      securityLevel: 'loose',
+      fontFamily: 'system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif',
+      flowchart: { htmlLabels: true, curve: 'basis' },
+    });
+
+    const nodes = document.querySelectorAll('pre.mermaid');
+    for (const el of nodes) {
+      const encoded = el.getAttribute('data-mermaid-source');
+      if (encoded) {
+        el.removeAttribute('data-processed');
+        el.textContent = decodeURIComponent(encoded);
+      }
+    }
+    if (nodes.length > 0) {
+      await mermaid.run({ nodes: Array.from(nodes) as HTMLElement[] });
+    }
+  }
+
+  renderMermaidDiagrams();
+
+  const observer = new MutationObserver((mutations) => {
+    for (const m of mutations) {
+      if (m.attributeName === 'data-theme') {
+        renderMermaidDiagrams();
+        break;
+      }
+    }
+  });
+  observer.observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
+</script>

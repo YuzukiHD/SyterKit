@@ -1,0 +1,46 @@
+---
+title: SyterKit 文档中心
+description: 全志 SoC 裸机固件框架与引导加载程序工具集完整中文文档
+template: splash
+hero:
+  tagline: 面向全志（Allwinner）ARM 与 RISC-V SoC 的轻量级静态裸机固件框架与引导加载程序工具集。
+  image:
+    file: ../../assets/logo.png
+  actions:
+    - text: 快速入门
+      link: /getting-started/overview/
+      icon: right-arrow
+      variant: primary
+    - text: 系统架构
+      link: /architecture/overview/
+      variant: secondary
+    - text: 驱动文档 (22 项)
+      link: /drivers/
+      variant: minimal
+---
+
+import { Card, CardGrid } from '@astrojs/starlight/components';
+
+## 核心特性
+
+<CardGrid stagger>
+  <Card title="极简静态架构" icon="rocket">
+    无运行时驱动/设备注册表，应用层显式持有静态设备实例并控制初始化顺序，SRAM 占用极低且调用链完全透明。
+  </Card>
+  <Card title="编译期设备树 (dt2c)" icon="document">
+    使用 Linux 风格 DTS 描述板级硬件，由 <code>dt2c</code> 在编译期转换为不可变 C 数据并经由 <code>always_inline</code> 读取器常量折叠。
+  </Card>
+  <Card title="全栈驱动生态 (22 个子系统)" icon="setting">
+    覆盖 CLK、DRAM、PSRAM、GPIO、UART、I2C、SPI/SPIF、MMC、MTD、UFS、PCIe、USB/FEL、Display、PMU、RemoteProc、INTC 等完整外设驱动。
+  </Card>
+  <Card title="多架构与多语言支持" icon="laptop">
+    同时支持 ARM32 (Cortex-A7/A53/A55/A73/A76) 与 RISC-V (RV32/RV64 XuanTie E907/C906/C907/A27L2)，并提供可选的裸机 Rust FFI 接口。
+  </Card>
+</CardGrid>
+
+## 文档导航
+
+- **[入门指南](/getting-started/overview/)**：项目概览、交叉编译环境搭建、`make` 与 `Kconfig` 构建、SD/eMMC/SPI 烧录及支持开发板矩阵。
+- **[系统架构](/architecture/overview/)**：全志 BROM 启动流、三层驱动模型、`dt2c` 编译期设备树、ARM/RISC-V 架构层、eFEX 参数区与 Rust FFI。
+- **[组件文档](/components/)**：`CoreMark` 性能基准、`Memtester` 内存压力测试、CLI Shell、Log、Backtrace、Image Loader、VT 虚拟终端与基础库。
+- **[驱动文档](/drivers/)**：全部 22 个外设驱动子系统的架构图、状态机/流程图、Kconfig 选项、DTS 绑定与完整 API 参考。
