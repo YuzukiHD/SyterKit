@@ -35,7 +35,17 @@ export default defineConfig({
         alt: 'SyterKit Logo',
         replacesTitle: true,
       },
-      favicon: '/favicon.png',
+      favicon: '/favicon.svg',
+      head: [
+        {
+          tag: 'link',
+          attrs: { rel: 'icon', type: 'image/png', sizes: '256x256', href: `${base}/favicon.png` },
+        },
+        {
+          tag: 'link',
+          attrs: { rel: 'apple-touch-icon', sizes: '256x256', href: `${base}/favicon.png` },
+        },
+      ],
       social: {
         github: 'https://github.com/YuzukiHD/SyterKit',
       },
