@@ -1,11 +1,15 @@
 import { defineConfig } from 'astro/config';
 import starlight from '@astrojs/starlight';
+import remarkBaseLinks from './src/plugins/remark-base-links.mjs';
 import remarkMermaid from './src/plugins/remark-mermaid.mjs';
 
+const base = '/SyterKit';
+
 export default defineConfig({
-  site: 'https://syterkit.yuzukihd.top',
+  site: 'https://yuzukihd.github.io',
+  base,
   markdown: {
-    remarkPlugins: [remarkMermaid],
+    remarkPlugins: [remarkMermaid, [remarkBaseLinks, base]],
   },
   integrations: [
     starlight({
@@ -22,6 +26,7 @@ export default defineConfig({
         src: './src/assets/logo.png',
         alt: 'SyterKit Logo',
       },
+      favicon: '/favicon.png',
       social: {
         github: 'https://github.com/YuzukiHD/SyterKit',
       },
