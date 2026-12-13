@@ -1,37 +1,37 @@
 ---
-title: 编译期设备树 (dt2c)
-description: 深入解析 SyterKit 如何使用 dt2c 将 Linux 风格 board.dts 转换为零开销的编译期 C 数据
+title: Compile-Time Device Tree (dt2c)
+description: How SyterKit uses dt2c to compile Linux-style board.dts files into static C data
 ---
 
-SyterKit 使用标准 Linux 风格的设备树源文件（`boards/<board>/board.dts`）描述固件所需的板级硬件资源，并在**编译期**通过主机工具 `dt2c` 将其转换为不可变 C 头文件 `generated/fdt_generated.h`。
+SyterKit describes board-level hardware resources in standard Linux-style device tree sources (`boards/<board>/board.dts`) and converts them at **compile time** into an immutable C header (`generated/fdt_generated.h`) using the host tool `dt2c`.
 
-## 两套设备树的分工边界
+## Separation Between the Two Device Trees
 
-| 设备树类型 | 消费者 | 访问接口 | 生命周期 |
+| Device Tree | Consumer | Access Interface | Lifecycle |
 | --- | --- | --- | --- |
-| `boards/<board>/board.dts` | SyterKit 自身驱动 | `dt2c` + `<dt2c/dt.h>` + `dts/include/dt-compatible/*.h` | 编译进固件并在编译期常量折叠，未使用数据被链接器回收 |
-| Linux 内核 `.dtb` 载荷 | 下一阶段 Linux 内核与 `fdt_wrapper` | `libfdt` (`lib/fdt/`) | 运行时存在于 DRAM 中的外部二进制 DTB |
+| `boards/<board>/board.dts` | SyterKit's own drivers | `dt2c` + `<dt2c/dt.h>` + `dts/include/dt-compatible/*.h` | Compiled into firmware, constant-folded, and stripped of unused entries by the linker |
+| Linux kernel `.dtb` payload | Next-stage Linux kernel and `fdt_wrapper` | `libfdt` (`lib/fdt/`) | External binary DTB residing in DRAM at runtime |
 
-## dt2c 编译流水线
+## dt2c Compilation Pipeline
 
 ```mermaid
 flowchart TD
-    DTS["boards/&lt;board&gt;/board.dts"] --> DT2C["dt2c 编译器"]
-    INC["dts/include/ 公共头文件"] --> DT2C
-    BIND["dts/bindings/*.yaml 校验 Schema"] --> DT2C
-    COMPAT["选中驱动的 DT2C_DRIVER_COMPAT() 清单"] --> DT2C
+    DTS["boards/&lt;board&gt;/board.dts"] --> DT2C["dt2c Compiler"]
+    INC["dts/include/ Shared Headers"] --> DT2C
+    BIND["dts/bindings/*.yaml Validation Schemas"] --> DT2C
+    COMPAT["DT2C_DRIVER_COMPAT() List of Selected Drivers"] --> DT2C
 
-    DT2C --> HDR["include/generated/fdt_generated.h<br/>不可变 C 树结构"]
-    DT2C --> JSON["devicetree.json<br/>规范化节点与绑定匹配报告"]
-    DT2C --> DEP["devicetree.d<br/>Make 增量编译依赖"]
+    DT2C --> HDR["include/generated/fdt_generated.h<br/>Immutable C Tree Structures"]
+    DT2C --> JSON["devicetree.json<br/>Normalized Nodes & Binding Report"]
+    DT2C --> DEP["devicetree.d<br/>Incremental Make Dependencies"]
 
     HDR --> READERS["dts/include/dt-compatible/*-dt.h<br/>static inline __attribute__((always_inline))"]
-    READERS --> CFG["驱动静态配置结构体<br/>(GCC 常量折叠 + --gc-sections)"]
+    READERS --> CFG["Static Driver Config Structs<br/>(GCC Constant Folding + --gc-sections)"]
 ```
 
-## 驱动兼容性所有权声明
+## Driver Compatibility Ownership
 
-每个支持设备树的驱动在源文件中通过宏声明其拥有的 `compatible` 字符串（定义于 `include/dt2c/driver.h`，在目标代码编译时展开为空，不产生任何目标字节）：
+Each device-tree-aware driver declares the `compatible` string it owns in its source file using `DT2C_DRIVER_COMPAT` (defined in `include/dt2c/driver.h`; expands to nothing during target compilation and emits zero object bytes):
 
 ```c
 #include <dt2c/driver.h>
@@ -39,9 +39,9 @@ flowchart TD
 DT2C_DRIVER_COMPAT("allwinner,sunxi-i2c");
 ```
 
-如果 `dts/bindings/` 中某个 YAML Schema 声明了 `dt2c,device: true`，而板级 `board.dts` 启用了该节点但 Kconfig 未选中对应驱动，`dt2c` 会在编译前直接报错，杜绝“配置漏选驱动导致运行时静默失败”。
+When a YAML schema under `dts/bindings/` sets `dt2c,device: true` and `board.dts` enables a matching node without the corresponding driver selected in Kconfig, `dt2c` fails before compilation begins, catching missing driver configs early instead of failing silently at runtime.
 
-## 典型 DTS 节点示例（UART + Pinctrl）
+## Example DTS Node (UART + Pinctrl)
 
 ```c
 / {
@@ -80,10 +80,10 @@ DT2C_DRIVER_COMPAT("allwinner,sunxi-i2c");
 };
 ```
 
-## 新增设备树绑定步骤
+## Adding a New Device Tree Binding
 
-1. 在 `dts/bindings/<category>/` 下编写 YAML Schema。
-2. 在对应驱动 `.c` 文件末尾添加 `DT2C_DRIVER_COMPAT("vendor,device")`。
-3. 在 `boards/<board>/board.dts` 中描述节点、时钟门控、复位与 pinctrl phandle。
-4. 在 `dts/include/dt-compatible/<name>-dt.h` 中编写 `static inline __attribute__((always_inline))` 读取函数。
-5. 在 `test/` 中补充合法属性与缺省属性的单元测试。
+1. Add a YAML schema under `dts/bindings/<category>/`.
+2. Add `DT2C_DRIVER_COMPAT("vendor,device")` at the end of the driver's `.c` file.
+3. Describe the node, clock gate, reset, and pinctrl phandle in `boards/<board>/board.dts`.
+4. Implement `static inline __attribute__((always_inline))` reader helpers in `dts/include/dt-compatible/<name>-dt.h`.
+5. Add unit tests covering valid and missing properties under `test/`.

@@ -1,35 +1,35 @@
 ---
-title: 核心子系统 (Core & Lib)
-description: 概览 SyterKit core/ 运行时服务与 lib/ 裸机基础库的功能划分与协作关系
+title: Core Services & Libraries (Core & Lib)
+description: Responsibilities and interactions between SyterKit's core/ runtime services and lib/ bare-metal libraries
 ---
 
-`core/` 与 `lib/` 共同构成 SyterKit 的裸机运行时底座，为所有板卡应用提供日志、命令行、镜像解析、文件系统、动态内存与异常处理能力。
+`core/` and `lib/` form SyterKit's bare-metal runtime foundation, providing logging, an interactive CLI, image loaders, filesystem support, dynamic memory allocation, and exception handling for board applications.
 
-## 模块协作关系图
+## Module Interactions
 
 ```mermaid
 flowchart TB
-    subgraph Core["core/ 核心运行时"]
-        UART["core/uart.c<br/>控制台串口桥接"]
-        LOG["core/log/<br/>分级日志 printk / format"]
-        VT["core/vt.c<br/>XRGB8888 帧缓冲 ANSI 终端"]
-        CLI["core/cli/<br/>交互式 Shell 与内置命令"]
-        BT["core/backtrace/<br/>极简/完整调用栈回溯"]
+    subgraph Core["core/ Core Runtime"]
+        UART["core/uart.c<br/>Console UART Bridge"]
+        LOG["core/log/<br/>Leveled Logging printk / format"]
+        VT["core/vt.c<br/>XRGB8888 Framebuffer ANSI Terminal"]
+        CLI["core/cli/<br/>Interactive Shell & Built-in Commands"]
+        BT["core/backtrace/<br/>Minimal / Full Stack Backtrace"]
         IMG["core/image/<br/>zImage / uImage / bImage"]
-        EFEX["core/efex.c & efex_param.c<br/>eFEX 参数表解析与回写"]
-        FDTW["core/fdt_wrapper.c<br/>FDT 打印/扩容/Overlay 封装"]
-        OS["core/os.c<br/>轻量级软件定时器调度"]
+        EFEX["core/efex.c & efex_param.c<br/>eFEX Parameter Parser & Writeback"]
+        FDTW["core/fdt_wrapper.c<br/>FDT Dump / Resize / Overlay Wrapper"]
+        OS["core/os.c<br/>Lightweight Software Timer Scheduler"]
     end
 
-    subgraph Lib["lib/ 裸机基础库"]
+    subgraph Lib["lib/ Bare-Metal Libraries"]
         STD["stdlib / string / ctype / malloc"]
-        ELF["lib/elf/<br/>ELF32 & ELF64 加载器"]
-        FAT["lib/fatfs/<br/>ChaN FatFS 文件系统"]
-        FDT["lib/fdt/<br/>标准 libfdt"]
+        ELF["lib/elf/<br/>ELF32 & ELF64 Loader"]
+        FAT["lib/fatfs/<br/>ChaN FatFS Filesystem"]
+        FDT["lib/fdt/<br/>Standard libfdt"]
     end
 
     LOG --> UART
-    LOG -. "CONFIG_VT 镜像输出" .-> VT
+    LOG -. "CONFIG_VT mirror output" .-> VT
     CLI --> UART
     CLI --> LOG
     FDTW --> FDT
@@ -37,12 +37,12 @@ flowchart TB
     EFEX --> LOG
 ```
 
-## 子系统清单与详细文档链接
+## Subsystems & Documentation
 
-- **交互式命令行**：详见 [CLI 交互式 Shell 组件](/components/cli/)
-- **分级日志与格式化**：详见 [日志与格式化组件 (Log)](/components/log/)
-- **异常调用栈回溯**：详见 [异常调用栈回溯 (Backtrace)](/components/backtrace/)
-- **内核镜像加载**：详见 [内核镜像加载器 (Image Loader)](/components/image-loader/)
-- **帧缓冲虚拟终端**：详见 [虚拟文本终端 (VT)](/components/vt/)
-- **基础库（ELF / FatFS / libfdt / Malloc）**：详见 [基础库文档](/components/lib/)
-- **轻量软件定时器 (`include/os.h`)**：提供 `timer_create()`、`timer_start()`、`timer_handle()`，基于单向链表在主循环 tick 中调度周期性回调任务。
+- **Interactive CLI**: See [CLI Shell Component](/components/cli/)
+- **Leveled Logging & Formatting**: See [Logging & Formatting (Log)](/components/log/)
+- **Exception Stack Backtrace**: See [Stack Backtrace](/components/backtrace/)
+- **Kernel Image Loading**: See [Kernel Image Loader](/components/image-loader/)
+- **Framebuffer Virtual Terminal**: See [Virtual Terminal (VT)](/components/vt/)
+- **Core Libraries (ELF / FatFS / libfdt / Malloc)**: See [Bare-Metal Libraries](/components/lib/)
+- **Lightweight Software Timer (`include/os.h`)**: Provides `timer_create()`, `timer_start()`, and `timer_handle()` to dispatch periodic callbacks from the main loop tick over a singly linked list.

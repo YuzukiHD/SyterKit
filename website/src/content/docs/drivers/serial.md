@@ -1,33 +1,73 @@
 ---
-title: Serial / UART 串口驱动
-description: 全志 16550 兼容 UART 控制器驱动、stdout-path 早期控制台绑定与字符收发 API
+title: Serial / UART
+description: 16550-compatible UART controller driver, stdout-path early console binding, and character I/O API
 ---
 
-`drivers/serial/`（`serial.c`、`serial-dt.c`）实现了全志 16550 兼容 UART 控制器驱动。它是几乎所有 SyterKit 应用初始化的第一个外设，既支持通过 `chosen/stdout-path` 一键拉起全局调试控制台，也支持独立实例化多个额外 UART 通道与外设通信。
+`drivers/serial/` (`serial.c`, `serial-dt.c`) implements the 16550-compatible UART controller driver. It is typically the first peripheral initialized by SyterKit applications: it supports bringing up the global debug console automatically from `/chosen/stdout-path`, as well as instantiating additional UART ports for peripheral communication.
 
-## 初始化与控制台绑定流程
+## Initialization & Console Binding Flow
 
 ```mermaid
 flowchart LR
     DTS["board.dts<br/>chosen { stdout-path = &uart0; }"] --> DTR["serial-dt.h / serial-dt.c<br/>sunxi_serial_dt_read_stdout(&uart)"]
-    DTR --> INIT["sunxi_serial_init(&uart)<br/>引脚复用 -> 时钟复位 -> LCR/DLL/DLH 波特率 -> FIFO"]
-    INIT --> CON["绑定至 core/uart.c 全局控制台<br/>供 printk / CLI / VT 使用"]
+    DTR --> INIT["sunxi_serial_init(&uart)<br/>Pin mux -> clock/reset -> LCR/DLL/DLH baud -> FIFO"]
+    INIT --> CON["Bind to core/uart.c global console<br/>used by printk / CLI / VT"]
 ```
 
-## Kconfig 与 DTS 绑定
+## Headers, Kconfig & DTS Binding
 
-- **Kconfig**：`CONFIG_DRIVER_SERIAL`
-- **DTS 绑定**：`dts/bindings/serial/allwinner,sunxi-uart.yaml`（`compatible = "allwinner,sunxi-uart"`）
-- **DT 读取器**：`dts/include/dt-compatible/serial-dt.h`
+- **Headers**: `<drivers/serial/serial.h>`, `<dt-compatible/serial-dt.h>`
+- **Kconfig**: `CONFIG_DRIVER_SERIAL`
+- **DTS Binding**: `dts/bindings/serial/allwinner,sunxi-uart.yaml` (`compatible = "allwinner,sunxi-uart"`)
+- **DT Reader**: `dts/include/dt-compatible/serial-dt.h`
 
-## 核心 API 参考 (`include/drivers/serial/serial.h`)
+## Key Types
 
-| 函数签名 | 说明 |
-| --- | --- |
-| `int sunxi_serial_init_stdout(void)` | 便捷入口：自动从 DTS `chosen/stdout-path` 读取配置并初始化默认控制台串口 |
-| `void sunxi_serial_init(sunxi_serial_t *uart)` | 初始化指定 UART 实例的引脚、时钟、波特率、数据位、停止位与奇偶校验 |
-| `void sunxi_serial_putc(void *arg, char c)` | 阻塞发送单个字符 |
-| `void sunxi_serial_flush(void *arg)` | 等待硬件发送 FIFO 与移位寄存器彻底排空（切换时钟或跳转内核前调用） |
-| `int sunxi_serial_tstc(void *arg)` | 非阻塞检测接收 FIFO 是否有可读字符（非 0 表示有数据） |
-| `char sunxi_serial_getc(void *arg)` | 阻塞读取一个接收字符 |
-| `uint32_t sunxi_serial_get_status(void *arg)` | 读取 UART 线路状态寄存器（LSR） |
+- `sunxi_serial_t`: controller base, ID, `uart_clk`, TX/RX `gpio_pin`, `baud_rate` (`UART_BAUDRATE_300`..`UART_BAUDRATE_1500000`), `parity` (`UART_PARITY_NO`/`ODD`/`EVEN`), `stop` (`UART_STOP_BIT_0`/`1`), `dlen` (`UART_DLEN_5`..`8`).
+- Global console descriptor: `extern sunxi_serial_t uart_dbg;`.
+
+## API Reference
+
+| Function | Inputs | Outputs / Return |
+| --- | --- | --- |
+| `int sunxi_serial_init_stdout(void)` | None (reads `/chosen/stdout-path`). | Initializes `uart_dbg` and enables the console UART. Returns `0` on success, negative on error. |
+| `int sunxi_serial_dt_read_stdout(sunxi_serial_t *uart)` | None. | `uart` `[out]`: populated from `stdout-path`. Returns `DRIVER_OK` or `DRIVER_ERROR_INVALID`. |
+| `int sunxi_serial_dt_read_alias(sunxi_serial_t *uart, const char *alias)` | `alias` `[in]`: e.g. `"serial1"`. | `uart` `[out]`: populated controller config. Returns `DRIVER_OK` or `DRIVER_ERROR_INVALID`. |
+| `void sunxi_serial_init(sunxi_serial_t *uart)` | `uart` `[in]`: populated UART descriptor. | None. Enables clock/pins and programs divisor and line control registers. |
+| `void sunxi_serial_putc(void *arg, char c)` | `arg` `[in]`: `sunxi_serial_t *`; `c` `[in]`: byte to transmit. | None. Blocks until TX FIFO accepts `c`. |
+| `void sunxi_serial_flush(void *arg)` | `arg` `[in]`: `sunxi_serial_t *`. | None. Blocks until TX shift register is empty. |
+| `uint32_t sunxi_serial_get_status(void *arg)` | `arg` `[in]`: `sunxi_serial_t *`. | Raw Line Status Register (`LSR`) value. |
+| `int sunxi_serial_tstc(void *arg)` | `arg` `[in]`: `sunxi_serial_t *`. | `1` if at least one RX byte is ready, `0` otherwise. |
+| `char sunxi_serial_getc(void *arg)` | `arg` `[in]`: `sunxi_serial_t *`. | Blocks until a byte arrives and returns it. |
+
+## Usage Example
+
+```c
+#include <drivers/serial/serial.h>
+#include <dt-compatible/serial-dt.h>
+
+int serial_echo_example(void)
+{
+	/* 1. Initialize default stdout console */
+	if (sunxi_serial_init_stdout() != 0)
+		return -1;
+
+	/* 2. Open a secondary UART from DTS alias "serial1" */
+	static sunxi_serial_t aux_uart;
+	if (sunxi_serial_dt_read_alias(&aux_uart, "serial1") != DRIVER_OK)
+		return DRIVER_ERROR_INVALID;
+	sunxi_serial_init(&aux_uart);
+
+	const char *msg = "READY\r\n";
+	for (const char *p = msg; *p; p++)
+		sunxi_serial_putc(&aux_uart, *p);
+	sunxi_serial_flush(&aux_uart);
+
+	/* Non-blocking poll then echo one byte */
+	if (sunxi_serial_tstc(&aux_uart)) {
+		char ch = sunxi_serial_getc(&aux_uart);
+		sunxi_serial_putc(&aux_uart, ch);
+	}
+	return DRIVER_OK;
+}
+```

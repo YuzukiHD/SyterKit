@@ -1,35 +1,88 @@
 ---
-title: GPIO / Pinctrl 引脚驱动
-description: 全志 PIO v1/v2/v2-pow/v3/v4 引脚复用、上下拉、驱动强度与耐压域控制架构及 API
+title: GPIO & Pinctrl
+description: PIO v1/v2/v2-pow/v3/v4 pin multiplexing, pull bias, drive strength, and I/O voltage domain control API
 ---
 
-`drivers/gpio/` 实现了全志多代引脚控制器（PIO / R_PIO）的统一抽象。针对全志不同世代芯片寄存器步进（stride）与电源耐压寄存器（`POW_MOD_SEL`）的差异，驱动按版本拆分为 `gpio-v1.c`、`gpio-v2.c`、`gpio-v2-pow.c`、`gpio-v3.c` 与 `gpio-v4.c`，在编译期由 Kconfig 选择。
+`drivers/gpio/` provides a unified abstraction over multiple generations of PIO / R_PIO pin controllers. Because bank register strides and I/O voltage domain registers (`POW_MOD_SEL`) vary across SoC generations, the implementation is split into `gpio-v1.c`, `gpio-v2.c`, `gpio-v2-pow.c`, `gpio-v3.c`, and `gpio-v4.c`, selected at compile time through Kconfig.
 
-## 版本架构图
+## Architecture
 
 ```mermaid
 flowchart LR
-    API["统一引脚接口<br/>include/drivers/gpio/gpio.h"] --> V1["gpio-v1.c (经典 0x24 步进)"]
-    API --> V2["gpio-v2.c (0x30 步进)"]
-    API --> V2P["gpio-v2-pow.c (含 IO 电压域切换)"]
-    API --> V3["gpio-v3.c (新一代 PIO 布局)"]
-    API --> V4["gpio-v4.c (最新 SoC 布局)"]
+    API["Unified Pin API<br/>include/drivers/gpio/gpio.h"] --> V1["gpio-v1.c (0x24 bank stride)"]
+    API --> V2["gpio-v2.c (0x30 bank stride)"]
+    API --> V2P["gpio-v2-pow.c (with I/O voltage domain switch)"]
+    API --> V3["gpio-v3.c (next-gen PIO layout)"]
+    API --> V4["gpio-v4.c (latest SoC layout)"]
     DT["pinctrl-dt.h / gpio-dt.h<br/>allwinner,sunxi-pinctrl"] --> API
 ```
 
-## Kconfig 配置选项
+## Headers, Kconfig & DTS Binding
 
-- `CONFIG_DRIVER_GPIO_V1` / `CONFIG_DRIVER_GPIO_V2` / `CONFIG_DRIVER_GPIO_V2_POW` / `CONFIG_DRIVER_GPIO_V3` / `CONFIG_DRIVER_GPIO_V4`
-- `CONFIG_DRIVER_GPIO_LOG_*`
+- **Headers**: `<drivers/gpio/gpio.h>`, `<dt-compatible/gpio-dt.h>`
+- **Kconfig**:
+  - Always built (`drivers/gpio/`); select hardware layout via `CONFIG_DRIVER_GPIO_V1`, `CONFIG_DRIVER_GPIO_V2`, `CONFIG_DRIVER_GPIO_V2_POW` (adds bank I/O voltage detection/switching), `CONFIG_DRIVER_GPIO_V3`, or `CONFIG_DRIVER_GPIO_V4`.
+  - `CONFIG_DRIVER_GPIO_LOG_*`: configures per-driver log verbosity.
+- **DTS Binding**: `compatible = "allwinner,sunxi-pinctrl"` (read via `dts/include/dt-compatible/gpio-dt.h` and `pinctrl-dt.h`).
 
-## 核心 API 参考 (`include/drivers/gpio/gpio.h`)
+## Key Types & Constants
 
-| 函数签名 | 说明 |
-| --- | --- |
-| `void sunxi_gpio_init(const gpio_mux_t *gpio)` | 配置引脚复用功能（输入/输出/外设 Mux）、上下拉与驱动能力 |
-| `void sunxi_gpio_set_value(const gpio_mux_t *gpio, int value)` | 设置输出引脚电平（`0` 低电平 / 非 `0` 高电平） |
-| `int sunxi_gpio_read(const gpio_mux_t *gpio)` | 读取引脚当前输入电平状态（`0` 或 `1`） |
-| `void sunxi_gpio_set_pull(const gpio_mux_t *gpio, enum gpio_pull_t pull)` | 设置内部上拉、下拉或浮空 |
-| `void sunxi_gpio_set_drv(const gpio_mux_t *gpio, gpio_drv_t drv)` | 设置引脚驱动电流强度等级 |
-| `int sunxi_gpio_get_io_voltage(const gpio_mux_t *gpio)` | 读取引脚所属 Bank 的 IO 电压域（1.8V / 3.3V） |
-| `int sunxi_gpio_set_io_voltage(const gpio_mux_t *gpio, uint32_t voltage_uv)` | 配置引脚所属 Bank 的 IO 耐压域（微伏） |
+- `GPIO_PIN(port, num)`: encodes port (`GPIO_PORTA` .. `GPIO_PORTN`) and pin number (`0..31`).
+- Mux modes: `GPIO_INPUT` (`0`), `GPIO_OUTPUT` (`1`), `GPIO_PERIPH_MUX2`..`GPIO_PERIPH_MUX8`, `GPIO_PERIPH_MUX14`, `GPIO_DISABLED` (`0xf`).
+- Levels: `GPIO_LEVEL_LOW` (`0`), `GPIO_LEVEL_HIGH` (`1`).
+- Pull modes (`enum gpio_pull_t`): `GPIO_PULL_UP`, `GPIO_PULL_DOWN`, `GPIO_PULL_NONE`.
+- `gpio_mux_t`: `{ uintptr_t base; gpio_t pin; uint8_t bank; uint8_t mux; }`.
+
+## API Reference
+
+| Function | Inputs | Outputs / Return |
+| --- | --- | --- |
+| `int sunxi_gpio_dt_read_alias(sunxi_gpio_t *gpio, const char *alias)` | `alias` `[in]`: DTS alias (e.g. `"pio"`). | `gpio` `[out]`: controller base & bank range. Returns `DRIVER_OK` or `DRIVER_ERROR_INVALID`. |
+| `bool sunxi_gpio_dt_read_property(gpio_mux_t *gpio, int node, const char *name)` | `node` `[in]`: DT node offset; `name` `[in]`: 4-cell GPIO property (e.g. `"enable-gpios"`). | `gpio` `[out]`: populated pin descriptor. Returns `true` on success, `false` on error. |
+| `void sunxi_gpio_init(const gpio_mux_t *gpio)` | `gpio` `[in]`: pin controller base, pin, bank, and mux function. | None. Programs pin mux register. |
+| `void sunxi_gpio_set_value(const gpio_mux_t *gpio, int value)` | `gpio` `[in]`: pin configured as `GPIO_OUTPUT`; `value` `[in]`: `0` (`GPIO_LEVEL_LOW`) or `1` (`GPIO_LEVEL_HIGH`). | None. Drives output level. |
+| `int sunxi_gpio_read(const gpio_mux_t *gpio)` | `gpio` `[in]`: pin descriptor. | `0` (low) or `1` (high). |
+| `void sunxi_gpio_set_pull(const gpio_mux_t *gpio, enum gpio_pull_t pull)` | `gpio` `[in]`: pin descriptor; `pull` `[in]`: `GPIO_PULL_UP`, `GPIO_PULL_DOWN`, or `GPIO_PULL_NONE`. | None. Configures internal bias resistor. |
+| `void sunxi_gpio_set_drv(const gpio_mux_t *gpio, gpio_drv_t drv)` | `gpio` `[in]`: pin descriptor; `drv` `[in]`: drive strength level (`0..3`, hardware dependent). | None. Programs pin drive strength. |
+| `int sunxi_gpio_get_io_voltage(const gpio_mux_t *gpio)` *(with `CONFIG_DRIVER_GPIO_V2_POW`)* | `gpio` `[in]`: pin identifying the bank. | `GPIO_IO_VOLTAGE_1V8` (`1800000`) or `GPIO_IO_VOLTAGE_3V3` (`3300000`); negative if unsupported. |
+| `int sunxi_gpio_set_io_voltage(const gpio_mux_t *gpio, uint32_t voltage_uv)` *(with `CONFIG_DRIVER_GPIO_V2_POW`)* | `gpio` `[in]`: pin identifying the bank; `voltage_uv` `[in]`: `GPIO_IO_VOLTAGE_1V8` or `GPIO_IO_VOLTAGE_3V3`. | `0` on success; negative on unsupported bank or voltage. |
+
+## Usage Example
+
+```c
+#include <drivers/gpio/gpio.h>
+#include <dt-compatible/gpio-dt.h>
+#include <log.h>
+
+int led_and_button_demo(void)
+{
+	sunxi_gpio_t pio;
+	if (sunxi_gpio_dt_read_alias(&pio, "pio") != DRIVER_OK)
+		return DRIVER_ERROR_INVALID;
+
+	/* Configure PC2 as output with drive strength 2 */
+	gpio_mux_t led = {
+		.base = pio.base,
+		.pin  = GPIO_PIN(GPIO_PORTC, 2),
+		.bank = GPIO_PORTC - pio.bank_base,
+		.mux  = GPIO_OUTPUT,
+	};
+	sunxi_gpio_init(&led);
+	sunxi_gpio_set_drv(&led, 2);
+	sunxi_gpio_set_value(&led, GPIO_LEVEL_HIGH);
+
+	/* Configure PC3 as input with pull-up */
+	gpio_mux_t btn = {
+		.base = pio.base,
+		.pin  = GPIO_PIN(GPIO_PORTC, 3),
+		.bank = GPIO_PORTC - pio.bank_base,
+		.mux  = GPIO_INPUT,
+	};
+	sunxi_gpio_init(&btn);
+	sunxi_gpio_set_pull(&btn, GPIO_PULL_UP);
+
+	int state = sunxi_gpio_read(&btn);
+	pr_info("Button PC3 state: %d\n", state);
+	return DRIVER_OK;
+}
+```

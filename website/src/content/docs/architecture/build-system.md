@@ -1,39 +1,39 @@
 ---
-title: 构建系统 (Make & Kconfig)
-description: 解析 SyterKit 模块化 GNU Make 脚本、Kconfig 裁剪机制与主机工具链协作流程
+title: Build System (Make & Kconfig)
+description: Modular GNU Make scripts, Kconfig feature selection, and host build tools in SyterKit
 ---
 
-SyterKit 的根 `Makefile` 极其简洁，按固定顺序引入 `scripts/` 下的 9 个模块化构建脚本，完整复现了 Linux Kernel 风格的 Kconfig 与 `O=` 树外构建体验。
+The root `Makefile` includes modular build scripts under `scripts/` in a fixed order, providing a Linux Kernel-style Kconfig workflow and `O=` out-of-tree builds.
 
-## 构建脚本执行顺序
+## Build Script Execution Order
 
 ```mermaid
 flowchart LR
-    M["根 Makefile"] --> C["Makefile.config<br/>加载 Kconfig / .config"]
-    C --> T["Makefile.target<br/>推导 ARCH / SOC / BOARD / CFLAGS"]
-    T --> DT["Makefile.devicetree<br/>收集选中驱动并运行 dt2c"]
-    DT --> R["Makefile.rust<br/>(可选) 编译裸机 Rust staticlib"]
-    R --> P["Makefile.prepare<br/>生成 config.h 与链接脚本 .ld"]
-    P --> I["Makefile.images<br/>编译 obj-y 并链接生成三类镜像"]
-    I --> H["Makefile.host<br/>编译 mksunxi 等主机工具"]
+    M["Root Makefile"] --> C["Makefile.config<br/>Load Kconfig / .config"]
+    C --> T["Makefile.target<br/>Derive ARCH / SOC / BOARD / CFLAGS"]
+    T --> DT["Makefile.devicetree<br/>Collect selected drivers & run dt2c"]
+    DT --> R["Makefile.rust<br/>(Optional) Build no_std Rust staticlib"]
+    R --> P["Makefile.prepare<br/>Generate config.h & linker scripts (.ld)"]
+    P --> I["Makefile.images<br/>Compile obj-y & link image variants"]
+    I --> H["Makefile.host<br/>Build host tools such as mksunxi"]
 ```
 
-## 关键模块职责
+## Module Responsibilities
 
-| 脚本文件 | 核心职责 |
+| Script | Responsibility |
 | --- | --- |
-| `scripts/Makefile.config` | 编译主机端 `conf` / `mconf` 工具，提供 `*_defconfig`、`menuconfig`、`savedefconfig`、`list-defconfigs` 目标 |
-| `scripts/Makefile.target` | 根据 `CONFIG_ARCH_ARM` / `CONFIG_ARCH_RISCV`、`CONFIG_SYS_SOC`、`CONFIG_SYS_BOARD` 自动推导交叉编译器、编译选项与头文件搜索路径 |
-| `scripts/Makefile.devicetree` | 遍历启用的 `drivers/` Kbuild 对象列表生成 `selected-drivers` 清单，调用 `dt2c` 生成板级隔离目录 `.obj/boards/<board>/dt2c/include/generated/fdt_generated.h` |
-| `scripts/Makefile.rust` | 当开启 `CONFIG_RUST` 时，调用 Cargo 构建 `no_std` 静态库并链接进固件 |
-| `scripts/Makefile.prepare` | 预处理 `arch/*/syterkit.lds.S` 生成 `link_fel.ld` 与 `link_bin.ld`，生成 `include/generated/config.h` |
-| `scripts/Makefile.images` | 递归收集 `core/`、`lib/`、`drivers/`、`components/`、`boards/` 的 `obj-y`，为每个启用应用执行编译、链接、objcopy 与 `mksunxi` 校验和封包 |
-| `scripts/Makefile.host` | 编译 `tools/mksunxi.c`、`bin2array.c`、`bin2asm.c`、`mkbacktrace.c` |
-| `scripts/Makefile.check` | 执行 `utils/check-build-structure.sh` 校验仓库构建规范、Doxygen 注释与 Kconfig 约束 |
+| `scripts/Makefile.config` | Builds host `conf` / `mconf` binaries and provides `*_defconfig`, `menuconfig`, `savedefconfig`, and `list-defconfigs` targets |
+| `scripts/Makefile.target` | Derives the cross-compiler, compiler flags, and include search paths from `CONFIG_ARCH_ARM` / `CONFIG_ARCH_RISCV`, `CONFIG_SYS_SOC`, and `CONFIG_SYS_BOARD` |
+| `scripts/Makefile.devicetree` | Collects enabled `drivers/` Kbuild objects into `selected-drivers` and runs `dt2c` to emit per-board `.obj/boards/<board>/dt2c/include/generated/fdt_generated.h` |
+| `scripts/Makefile.rust` | Invokes Cargo to build a `no_std` static library and link it into the firmware when `CONFIG_RUST` is enabled |
+| `scripts/Makefile.prepare` | Preprocesses `arch/*/syterkit.lds.S` into `link_fel.ld` and `link_bin.ld`, and generates `include/generated/config.h` |
+| `scripts/Makefile.images` | Recursively collects `obj-y` across `core/`, `lib/`, `drivers/`, `components/`, and `boards/`, then compiles, links, runs `objcopy`, and packs each enabled app with `mksunxi` |
+| `scripts/Makefile.host` | Builds host tools from `tools/mksunxi.c`, `bin2array.c`, `bin2asm.c`, and `mkbacktrace.c` |
+| `scripts/Makefile.check` | Runs `utils/check-build-structure.sh` to validate build layout rules, Doxygen annotations, and Kconfig constraints |
 
-## 主机辅助工具 (`tools/`)
+## Host Utilities (`tools/`)
 
-- **`mksunxi`**：计算全志 `eGON.BT0` 启动头的 32 位累加校验和，并按 SD/eMMC（512 字节）或 SPI Flash（8192 字节）边界补齐镜像长度。
-- **`bin2array` / `bin2asm`**：将二进制载荷（如协处理器固件、字库、Logo 图片）转换为 C 数组或汇编 `.incbin` 对象。
-- **`mkbacktrace`**：在开启 `CONFIG_BACKTRACE` 完整符号模式时提取 ELF 符号表并注入镜像，供异常发生时打印函数名。
-- **`dt2c`**：编译期设备树解析与 C 代码生成工具。
+- **`mksunxi`**: Computes the 32-bit additive checksum for the `eGON.BT0` boot header and pads images to SD/eMMC (512-byte) or SPI Flash (8192-byte) alignment.
+- **`bin2array` / `bin2asm`**: Converts binary payloads (such as coprocessor firmware, fonts, or splash logos) into C arrays or assembly `.incbin` objects.
+- **`mkbacktrace`**: Extracts ELF symbol tables and injects them into images when full-symbol `CONFIG_BACKTRACE` is enabled, allowing exception dumps to print function names.
+- **`dt2c`**: Compile-time device tree parser and C header generator.

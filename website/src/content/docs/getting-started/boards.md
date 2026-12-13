@@ -1,15 +1,15 @@
 ---
-title: 开发板与 SoC 支持
-description: SyterKit 支持的全部开发板配置、芯片型号、架构与 eFEX 目标列表
+title: Supported Boards & SoCs
+description: Complete list of supported boards, SoCs, CPU architectures, and eFEX defconfigs in SyterKit
 ---
 
-SyterKit 将配置划分为两类：
-1. **板级配置（`boards/<board>/configs/`）**：提供 `sram`（片上 SRAM 引导/裸机应用）与 `dram`（运行于外部 DRAM 的大型测试/工具应用）两种构建模式。
-2. **芯片级 eFEX 配置（`soc/<soc>/configs/`）**：提供与板卡解耦的返回式 eFEX 固件，通过主机注入参数完成初始化。
+SyterKit organizes configurations into two categories:
+1. **Board-level configurations (`boards/<board>/configs/`)**: Provide `sram` (on-chip SRAM bootloaders and bare-metal apps) and `dram` (larger test and utility apps running in external DRAM) build modes.
+2. **SoC-level eFEX configurations (`soc/<soc>/configs/`)**: Provide board-agnostic returnable eFEX firmware configured at runtime via host-injected parameters.
 
-## 支持的开发板矩阵
+## Supported Boards
 
-| 开发板 | SoC 芯片 | CPU 核心 | 主要 Defconfig |
+| Board | SoC | CPU Cores | Primary Defconfigs |
 | --- | --- | --- | --- |
 | **TinyVision** | V851se / V851s3 (`sun8iw21`) | 1 × Cortex-A7 | `tinyvision_sram_defconfig`, `tinyvision_dram_defconfig` |
 | **LonganPi 3H** | H618 (`sun50iw9`) | 4 × Cortex-A53 | `longanpi-3h_sram_defconfig`, `longanpi-3h_dram_defconfig` |
@@ -24,9 +24,9 @@ SyterKit 将配置划分为两类：
 | **TLT153 MiniEVM** | T153 (`sun8iw22`) | 4 × Cortex-A7 | `tlt153-minievm_sram_defconfig`, `tlt153-minievm_dram_defconfig` |
 | **TLT536 EVM** | T536 (`sun55iw6`) | 4 × Cortex-A55 | `tlt536-evm_sram_defconfig` |
 
-## 支持的 SoC 级 eFEX 配置
+## Supported SoC-Level eFEX Targets
 
-| SoC 代号 | 对应常见芯片 | eFEX Defconfig |
+| SoC Codename | Common Chips | eFEX Defconfig |
 | --- | --- | --- |
 | `sun8iw21` | V851s / V851se / V853 | `sun8iw21_efex_defconfig` |
 | `sun8iw22` | T153 | `sun8iw22_efex_defconfig` |

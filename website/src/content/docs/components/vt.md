@@ -1,50 +1,50 @@
 ---
-title: 虚拟文本终端 (VT)
-description: 基于 XRGB8888 帧缓冲的 8x16 点阵 ANSI 彩色虚拟控制台，支持早期日志回放与零拷贝硬件滚屏
+title: Virtual Terminal (VT)
+description: 8x16 bitmap ANSI color virtual console on an XRGB8888 framebuffer with early log replay and zero-copy hardware scrolling
 ---
 
-`core/vt.c`（`include/vt.h`）实现了一个运行在 XRGB8888 帧缓冲上的裸机文本控制台。开启 `CONFIG_VT` 后，所有发往日志串口的字符都会自动镜像绘制到屏幕上，完整支持 `printk()` 的 ANSI 彩色转义序列。
+`core/vt.c` (`include/vt.h`) implements a bare-metal text console on top of an XRGB8888 framebuffer. When `CONFIG_VT` is enabled, characters sent to the log UART are mirrored onto the display with support for `printk()` ANSI color escape sequences.
 
-## 工作机制与零拷贝滚屏
+## Architecture & Zero-Copy Scrolling
 
 ```mermaid
 flowchart TB
-    EARLY["早期启动阶段 (vt_init 之前)<br/>字符暂存于早期缓冲区<br/>(可经 vt_set_memory 迁移至安全内存)"] --> INIT["vt_init(&cfg)<br/>绑定 XRGB8888 帧缓冲并回放早期日志"]
-    INIT --> PARSE["vt_putc() / vt_write()<br/>跨调用状态机解析 ANSI ESC 序列<br/>(16色/256色/24位真彩/粗体/反显/光标/清屏)"]
-    PARSE --> DRAW["8x16 点阵字体渲染 (支持整数倍 scale)"]
-    DRAW --> SCROLL{"是否配置 set_origin 且<br/>total_height > height?"}
-    SCROLL -- 是 --> HW["零拷贝滚屏: 移动显示窗口 y_offset<br/>回调 set_origin(ctx, y_offset)"]
-    SCROLL -- 否 --> SW["软件向上搬移显存行"]
-    HW --> FLUSH["vt_flush() 刷出 D-Cache 供 DE 显示"]
+    EARLY["Early boot (before vt_init)<br/>Characters buffered in early log ring<br/>(relocatable to safe memory via vt_set_memory)"] --> INIT["vt_init(&cfg)<br/>Bind XRGB8888 framebuffer and replay early logs"]
+    INIT --> PARSE["vt_putc() / vt_write()<br/>Cross-call ANSI ESC state machine<br/>(16/256/24-bit color, bold, reverse, cursor, clear)"]
+    PARSE --> DRAW["8x16 bitmap font rendering (integer scale supported)"]
+    DRAW --> SCROLL{"set_origin configured and<br/>total_height > height?"}
+    SCROLL -- Yes --> HW["Zero-copy scroll: advance viewport y_offset<br/>invoke set_origin(ctx, y_offset)"]
+    SCROLL -- No --> SW["Software scroll by copying framebuffer rows upward"]
+    HW --> FLUSH["vt_flush() flushes D-Cache for display engine scanout"]
     SW --> FLUSH
 ```
 
-## 配置结构体 (`vt_config_t`)
+## Configuration Structure (`vt_config_t`)
 
 ```c
 typedef struct {
-    uintptr_t fb;            /* XRGB8888 帧缓冲地址（4 字节/像素，需支持 Cache Flush） */
-    uint32_t width;          /* 可视宽度（像素） */
-    uint32_t height;         /* 可视高度（像素） */
-    uint32_t stride;         /* 每行字节跨度 */
-    uint32_t total_height;   /* 帧缓冲总高度（0 表示等于 height；大于 height 时可硬件滚屏） */
-    uint8_t scale;           /* 字体整数缩放倍数（0 默认为 1） */
-    uint32_t fg;             /* 默认前景色 0xRRGGBB */
-    uint32_t bg;             /* 默认背景色 0xRRGGBB */
-    void (*set_origin)(void *ctx, uint32_t y_offset); /* 窗口滚动回调 */
+    uintptr_t fb;            /* XRGB8888 framebuffer address (4 bytes/pixel, cache-flushable) */
+    uint32_t width;          /* Visible width in pixels */
+    uint32_t height;         /* Visible height in pixels */
+    uint32_t stride;         /* Row stride in bytes */
+    uint32_t total_height;   /* Total framebuffer height (0 = height; > height enables hardware scroll) */
+    uint8_t scale;           /* Integer font scale factor (0 defaults to 1) */
+    uint32_t fg;             /* Default foreground color (0xRRGGBB) */
+    uint32_t bg;             /* Default background color (0xRRGGBB) */
+    void (*set_origin)(void *ctx, uint32_t y_offset); /* Viewport scroll callback */
     void *ctx;
 } vt_config_t;
 ```
 
-## 核心 API (`include/vt.h`)
+## Core API (`include/vt.h`)
 
-| 函数签名 | 说明 |
+| Function Signature | Description |
 | --- | --- |
-| `void vt_set_memory(void *mem, size_t size)` | 在 `vt_init()` 前将早期日志缓存迁移至安全内存区（如避开显示初始化占用的 SRAM） |
-| `int vt_init(const vt_config_t *cfg)` | 绑定帧缓冲、清屏并回放早期日志；成功返回 `0` |
-| `void vt_deinit(void)` | 停止后续绘制（保留当前显存内容） |
-| `bool vt_is_ready(void)` | 查询终端是否已完成初始化 |
-| `void vt_putc(char c)` / `void vt_write(const char *s, size_t len)` | 绘制单个字符或字节流（内置跨调用 ANSI 状态机） |
-| `void vt_clear(void)` / `void vt_flush(void)` | 清屏复位光标 / 将脏像素刷出 D-Cache |
-| `uint32_t vt_origin(void)` | 返回当前显示窗口首行像素偏移（`fb + vt_origin() * stride`） |
-| `uint32_t vt_cols(void)` / `uint32_t vt_rows(void)` | 查询当前终端字符列数与行数 |
+| `void vt_set_memory(void *mem, size_t size)` | Relocates the early log buffer to a safe memory area before `vt_init()` (e.g., away from SRAM used during display initialization) |
+| `int vt_init(const vt_config_t *cfg)` | Binds the framebuffer, clears the screen, and replays early logs; returns `0` on success |
+| `void vt_deinit(void)` | Stops further rendering while leaving current framebuffer contents intact |
+| `bool vt_is_ready(void)` | Returns whether the terminal has been initialized |
+| `void vt_putc(char c)` / `void vt_write(const char *s, size_t len)` | Renders a single character or byte stream through the cross-call ANSI state machine |
+| `void vt_clear(void)` / `void vt_flush(void)` | Clears the screen and resets cursor / flushes dirty pixels from D-Cache |
+| `uint32_t vt_origin(void)` | Returns the current viewport top-row pixel offset (`fb + vt_origin() * stride`) |
+| `uint32_t vt_cols(void)` / `uint32_t vt_rows(void)` | Queries the current terminal width in columns and height in rows |

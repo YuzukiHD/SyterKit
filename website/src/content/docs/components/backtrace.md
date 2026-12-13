@@ -1,29 +1,29 @@
 ---
-title: 异常调用栈回溯 (Backtrace)
-description: SyterKit 在 ARM32 与 RISC-V 下的异常栈帧展开、符号表注入与调用链打印机制
+title: Exception Stack Backtrace
+description: Stack frame unwinding, symbol table injection, and call trace printing for ARM32 and RISC-V in SyterKit
 ---
 
-`core/backtrace/` 配合 `arch/*/backtrace.c` 和主机工具 `tools/mkbacktrace`，在发生未定义指令、数据中止或手动调用 `dump_stack()` 时自动展开栈帧并打印调用链。
+`core/backtrace/` works together with `arch/*/backtrace.c` and the host tool `tools/mkbacktrace` to unwind stack frames and print call chains when an undefined instruction, data abort, or manual `dump_stack()` call occurs.
 
-## 回溯模式对比
+## Backtrace Modes
 
-| 模式 | 实现文件 | 特点与资源占用 |
+| Mode | Implementation File | Characteristics & Footprint |
 | --- | --- | --- |
-| **极简模式 (Min)** | `core/backtrace/backtrace-min.c` | 仅打印 PC 地址列表，SRAM 占用极小，适合用主机 `addr2line` 离线解析 |
-| **完整符号模式 (Full)** | `core/backtrace/backtrace-full.c` | 配合 `tools/mkbacktrace` 将函数名与偏移注入镜像，串口直接打印可读函数符号 |
+| **Minimal Mode (Min)** | `core/backtrace/backtrace-min.c` | Prints only raw PC addresses with minimal SRAM footprint; suitable for offline symbolization via host `addr2line` |
+| **Full Symbol Mode (Full)** | `core/backtrace/backtrace-full.c` | Works with `tools/mkbacktrace` to embed function names and offsets into the image, printing readable symbols directly over UART |
 
-## 执行流程
+## Execution Flow
 
 ```mermaid
 flowchart LR
-    EXC["CPU 异常触发 / 调用 dump_stack()"] --> CTX["捕获 struct backtrace_context<br/>(pc / sp / fp / lr)"]
-    CTX --> UNWIND["架构相关栈帧展开<br/>arch/arm 或 arch/riscv32/64"]
+    EXC["CPU exception / dump_stack() call"] --> CTX["Capture struct backtrace_context<br/>(pc / sp / fp / lr)"]
+    CTX --> UNWIND["Architecture-specific stack unwind<br/>arch/arm or arch/riscv32/64"]
     UNWIND --> BEGIN["backtrace_print_begin()"]
-    BEGIN --> FRAME["循环调用 backtrace_print_frame(addr)"]
+    BEGIN --> FRAME["Loop backtrace_print_frame(addr)"]
     FRAME --> END["backtrace_print_end()"]
 ```
 
-## 核心结构体与 API (`include/backtrace.h`)
+## Core Structure & API (`include/backtrace.h`)
 
 ```c
 struct backtrace_context {
@@ -34,11 +34,11 @@ struct backtrace_context {
 };
 ```
 
-| 函数签名 | 功能说明 |
+| Function Signature | Description |
 | --- | --- |
-| `int dump_stack(void)` | 捕获当前调用者上下文并打印完整调用栈 |
-| `int backtrace(char *pc, long *sp, char *lr)` | 从指定 `pc`/`sp`/`lr` 开始展开并打印调用栈 |
-| `int backtrace_from_context(const struct backtrace_context *context)` | 从完整保存的帧指针上下文展开调用栈 |
-| `void backtrace_print_begin(void)` / `backtrace_print_frame(uintptr_t address)` / `backtrace_print_end(void)` | 格式化输出单次调用栈的生命周期钩子 |
+| `int dump_stack(void)` | Captures the current caller context and prints the call stack |
+| `int backtrace(char *pc, long *sp, char *lr)` | Unwinds and prints the call stack starting from the given `pc`/`sp`/`lr` |
+| `int backtrace_from_context(const struct backtrace_context *context)` | Unwinds the call stack from a saved frame-pointer context |
+| `void backtrace_print_begin(void)` / `backtrace_print_frame(uintptr_t address)` / `backtrace_print_end(void)` | Lifecycle hooks for formatting a single backtrace output |
 
-> 当 `CONFIG_BACKTRACE` 未启用时，上述所有接口在头文件中均展开为零开销空宏。
+> When `CONFIG_BACKTRACE` is disabled, all interfaces above expand to zero-overhead empty macros in the header.

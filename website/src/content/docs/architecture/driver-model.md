@@ -1,46 +1,46 @@
 ---
-title: 驱动模型 (Driver Model)
-description: 理解 SyterKit 无运行时注册表的三层静态驱动架构、显式初始化与 SoC ops 表设计
+title: Driver Model
+description: Three-layer static driver model without a runtime registry, explicit initialization, and SoC ops tables
 ---
 
-SyterKit 刻意摒弃了重型的运行时驱动/设备总线注册表（`drivers/core.c` 已被移除）。相反，它采用**三层静态组合模型**，让调用图完全可见、可被编译器常量折叠并经由链接器 `--gc-sections` 精准裁剪。
+SyterKit avoids runtime driver and device-bus registries (`drivers/core.c` has been removed). Instead, it uses a **three-layer static composition model** so the entire call graph stays visible to the compiler for constant folding and to the linker for `--gc-sections` dead-code elimination.
 
-## 三层驱动架构图
+## Three-Layer Driver Architecture
 
 ```mermaid
 flowchart TB
-    subgraph Layer3["第 3 层: 应用组合层 (boards/&lt;board&gt;/&lt;app&gt;/main.c)"]
-        M["静态分配设备结构体<br/>决定初始化先后顺序与错误处理策略"]
+    subgraph Layer3["Layer 3: Application Composition (boards/&lt;board&gt;/&lt;app&gt;/main.c)"]
+        M["Statically allocate device structs<br/>Control init order and error handling"]
     end
 
-    subgraph Layer2["第 2 层: 外设驱动层 (drivers/&lt;subsys&gt;/)"]
-        Common["通用协议与控制逻辑<br/>(如 remoteproc.c / dram.c / serial.c)"]
-        Ops["SoC 专有 ops 操作表<br/>(由 Kconfig 静态链接唯一实现)"]
+    subgraph Layer2["Layer 2: Peripheral Drivers (drivers/&lt;subsys&gt;/)"]
+        Common["Common protocol & control logic<br/>(e.g., remoteproc.c / dram.c / serial.c)"]
+        Ops["SoC-specific ops table<br/>(Single implementation linked via Kconfig)"]
     end
 
-    subgraph Layer1["第 1 层: 编译期 DT 读取层 (dts/include/dt-compatible/)"]
-        Reader["always_inline 内联读取器<br/>读取引脚、频率、偏移等板级数据"]
+    subgraph Layer1["Layer 1: Compile-Time DT Readers (dts/include/dt-compatible/)"]
+        Reader["always_inline readers<br/>Extract pins, clocks, and offsets from DT"]
     end
 
-    M -->|"1. 填充配置结构体"| Reader
-    Reader -->|"2. 静态常量折叠"| M
-    M -->|"3. 显式调用驱动 API"| Common
-    Common -->|"4. 分派芯片寄存器操作"| Ops
+    M -->|"1. Populate config structs"| Reader
+    Reader -->|"2. Compile-time constant folding"| M
+    M -->|"3. Explicitly call driver APIs"| Common
+    Common -->|"4. Dispatch SoC register ops"| Ops
 ```
 
-## 通用返回状态码 (`include/driver.h`)
+## Common Return Status Codes (`include/driver.h`)
 
-所有驱动遵循统一的返回码约定：
+All drivers share a unified return-code convention:
 
-| 宏定义 | 数值 | 含义 |
+| Macro | Value | Meaning |
 | --- | --- | --- |
-| `DRIVER_OK` | `0` | 操作成功 |
-| `DRIVER_ERROR_INVALID` | `-1` | 参数无效、DT 节点缺失或硬件初始化失败 |
-| `DRIVER_ERROR_EXISTS` | `-2` | 目标资源或实例已存在 |
+| `DRIVER_OK` | `0` | Operation succeeded |
+| `DRIVER_ERROR_INVALID` | `-1` | Invalid argument, missing DT node, or hardware init failure |
+| `DRIVER_ERROR_EXISTS` | `-2` | Target resource or instance already exists |
 
-## 显式初始化范式
+## Explicit Initialization Pattern
 
-每个应用在 `main()` 中自行声明静态设备实例并显式调用初始化函数：
+Each application declares static device instances in `main()` and calls their initialization routines directly:
 
 ```c
 #include <driver.h>
@@ -78,11 +78,11 @@ int main(void)
 }
 ```
 
-## SoC 操作表 (`ops`) 与 PMU 例外设计
+## SoC Operations Table (`ops`) and PMU Exception
 
-1. **SoC 操作表**：对于不同芯片硬件差异较大的子系统（如 `remoteproc`、`dram`、`psram`、`sid`），驱动通用层仅依赖一个编译期唯一链接的 `extern const ..._ops_t` 表，不进行运行时 `compatible` 扫描。
-2. **PMU 显式芯片选择**：不同 AXP 电源芯片的 I2C 寄存器布局与上电序列差异极大，因此 PMU 不通过 DTS `compatible` 自动匹配，而是由应用直接调用真实芯片 API（如 `pmu_axp2202_config(&pmu, &i2c)`、`pmu_axp1530_config(&pmu, &i2c)`），仅将 DTS 读取出的 I2C 控制器传入。
+1. **SoC `ops` tables**: For subsystems with wide hardware variation across chips (such as `remoteproc`, `dram`, `psram`, and `sid`), the common driver layer binds against a single statically linked `extern const ..._ops_t` table rather than scanning `compatible` strings at runtime.
+2. **Explicit PMU chip selection**: Because AXP PMIC register maps and power-up sequences differ substantially across chip models, PMU drivers are not auto-matched via DTS `compatible`. Applications call the concrete chip API directly (such as `pmu_axp2202_config(&pmu, &i2c)` or `pmu_axp1530_config(&pmu, &i2c)`), passing in the I2C controller populated from DTS.
 
-## 每驱动独立日志级别
+## Per-Driver Log Levels
 
-SyterKit 通过 `drivers/log-level.mk` 为全部 22 个驱动子系统提供独立的 Kconfig 日志阈值（`DRIVER_<SUBSYS>_LOG_GLOBAL` / `MUTE` / `ERROR` / `WARNING` / `INFO` / `DEBUG` / `TRACE`），可在不淹没全局串口输出的前提下单独开启某个驱动的调试日志。
+Through `drivers/log-level.mk`, SyterKit exposes independent Kconfig log thresholds for all 22 driver subsystems (`DRIVER_<SUBSYS>_LOG_GLOBAL`, `MUTE`, `ERROR`, `WARNING`, `INFO`, `DEBUG`, `TRACE`). This lets you raise verbosity for one driver without flooding the global serial console.

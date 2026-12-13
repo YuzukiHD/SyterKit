@@ -1,70 +1,70 @@
 ---
-title: 镜像烧录与启动
-description: 全志 BROM 启动介质布局及 SD/eMMC、SPI Flash、USB FEL 烧录方法
+title: Flashing & Booting
+description: BROM boot media layout and flashing instructions for SD/eMMC, SPI Flash, and USB FEL
 ---
 
-全志 SoC 片上 **BROM（Boot ROM）** 在上电后会按固定顺序探测外部启动介质，校验 `eGON.BT0` 头部魔数与 32 位累加和后，将 SyterKit 加载到片上 SRAM 并跳转执行。
+At power-on, the on-chip **BROM (Boot ROM)** probes external boot media in a fixed order, verifies the `eGON.BT0` header magic and 32-bit additive checksum, loads SyterKit into on-chip SRAM, and jumps to its entry point.
 
-## 全志 BROM 启动探测流程
+## BROM Boot Probe Flow
 
 ```mermaid
 flowchart TD
-    POR["芯片上电复位 (POR)"] --> FELPin{"检测 FEL 按键或<br/>RTC FEL 标志?"}
-    FELPin -- 是 --> USBFEL["进入 USB FEL 刷机模式"]
-    FELPin -- 否 --> SD["探测 SD0 / TF 卡<br/>偏移 8KiB (MBR) 或 128KiB (GPT)"]
-    SD -- 校验通过 --> RunSRAM["加载至 SRAM 并执行 SyterKit"]
-    SD -- 失败 --> SPI["探测 SPI NOR / SPI NAND<br/>偏移 0 / 64KiB / 128KiB"]
-    SPI -- 校验通过 --> RunSRAM
-    SPI -- 失败 --> EMMC["探测 eMMC / UFS<br/>偏移 8KiB / 128KiB"]
-    EMMC -- 校验通过 --> RunSRAM
-    EMMC -- 失败 --> USBFEL
+    POR["Power-On Reset (POR)"] --> FELPin{"FEL button pressed or<br/>RTC FEL flag set?"}
+    FELPin -- Yes --> USBFEL["Enter USB FEL Mode"]
+    FELPin -- No --> SD["Probe SD0 / TF Card<br/>Offset 8 KiB (MBR) or 128 KiB (GPT)"]
+    SD -- Valid --> RunSRAM["Load to SRAM &amp; Run SyterKit"]
+    SD -- Fail --> SPI["Probe SPI NOR / SPI NAND<br/>Offset 0 / 64 KiB / 128 KiB"]
+    SPI -- Valid --> RunSRAM
+    SPI -- Fail --> EMMC["Probe eMMC / UFS<br/>Offset 8 KiB / 128 KiB"]
+    EMMC -- Valid --> RunSRAM
+    EMMC -- Fail --> USBFEL
 ```
 
-## 1. SD / eMMC 启动烧录
+## 1. Flashing to SD / eMMC
 
-> **警告**：`dd` 直接写入块设备会覆盖目标扇区数据，请务必使用 `lsblk` 确认 `/dev/sdX` 设备节点。
+> **Warning**: Writing directly to a block device with `dd` overwrites target sectors. Verify `/dev/sdX` with `lsblk` before running `dd`.
 
-### MBR 分区表介质（BROM 偏移 8 KiB）
+### MBR Partition Table (BROM Offset 8 KiB)
 
 ```sh
 sudo dd if=syter_boot_card.bin of=/dev/sdX bs=1024 seek=8 conv=fsync
 ```
 
-### GPT 分区表介质（BROM 备用偏移 128 KiB）
+### GPT Partition Table (Fallback Offset 128 KiB)
 
-由于 GPT 分区表头占据前 34 个扇区（17 KiB），全志较新 SoC 的 BROM 支持从 128 KiB 偏移加载：
+Because the GPT header and partition entries occupy the first 34 sectors (17 KiB), newer SoC BROMs support booting from a 128 KiB offset:
 
 ```sh
 sudo dd if=syter_boot_card.bin of=/dev/sdX bs=1024 seek=128 conv=fsync
 ```
 
-## 2. SPI NOR / SPI NAND 烧录
+## 2. Flashing to SPI NOR / SPI NAND
 
-全志 BROM 在 SPI Flash 上支持多副本冗余启动（间隔 64 KiB），配合开源工具 [xfel](https://github.com/xboot/xfel) 可完成镜像拼接与烧写：
+BROM supports redundant boot copies on SPI Flash spaced at 64 KiB intervals. You can assemble and flash the image with [xfel](https://github.com/xboot/xfel):
 
 ```sh
-# 拼接 3 份冗余副本（每份间隔 64KiB = 32 * 2KiB）
+# Assemble 3 redundant copies (64 KiB spacing = 32 * 2 KiB)
 dd if=syter_boot_spi.bin of=spi.img bs=2k
 dd if=syter_boot_spi.bin of=spi.img bs=2k seek=32
 dd if=syter_boot_spi.bin of=spi.img bs=2k seek=64
 
-# 通过 USB FEL 烧录至 SPI NAND 或 SPI NOR
+# Flash to SPI NAND or SPI NOR over USB FEL
 xfel spinand write 0 spi.img
-# 或 SPI NOR:
+# Or for SPI NOR:
 xfel spinor write 0 spi.img
 ```
 
-## 3. USB FEL 内存直跑（开发调试推荐）
+## 3. Direct Execution via USB FEL (Recommended for Debug)
 
-无需擦写任何 Flash 或插拔 TF 卡，直接将 `_fel.bin` 下载到 SRAM 并运行：
+Download `_fel.bin` directly into SRAM and execute it without erasing flash or swapping TF cards:
 
 ```sh
-# 检测芯片连接与型号
+# Detect connected chip
 xfel version
 
-# 将镜像写入 SRAM 链接地址（例如 0x00028000）并跳转执行
+# Write image to the SRAM link address (e.g., 0x00028000) and execute
 xfel write 0x00028000 hello_world_fel.bin
 xfel exec 0x00028000
 ```
 
-对于 **eFEX 返回式镜像**（如 `sun55iw3_efex_defconfig`），运行完成后会自动恢复 BROM 上下文并返回 FEL 模式，主机可继续通过 `xfel` 读取 `efex_param_area` 中的执行状态或向已初始化的 DRAM 写入后续载荷。
+For **returnable eFEX images** (such as `sun55iw3_efex_defconfig`), the firmware restores BROM context and returns to FEL mode once execution finishes. The host can then read execution status from `efex_param_area` or load subsequent payloads into initialized DRAM via `xfel`.

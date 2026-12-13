@@ -1,44 +1,44 @@
 ---
-title: 组件总览
-description: SyterKit 可选功能组件 (components/) 与核心运行时组件全览
+title: Components Overview
+description: Overview of SyterKit optional components (components/) and core runtime components
 ---
 
-SyterKit 将可复用的上层能力分为两类：**独立外部组件（`components/`）**与**核心运行时组件（`core/` & `lib/`）**，均可按需通过 Kconfig 开关裁剪并静态链接进应用。
+SyterKit organizes reusable higher-level capabilities into two categories: **standalone external components (`components/`)** and **core runtime components (`core/` and `lib/`)**. Each component can be enabled selectively via Kconfig and statically linked into applications.
 
-## 组件全景图
+## Component Landscape
 
 ```mermaid
 flowchart LR
-    subgraph External["components/ 独立测试与基准组件"]
-        CM["CoreMark (EEMBC)<br/>CPU 标量算力基准"]
-        MT["Memtester 4.6.0<br/>DRAM 稳定性与位翻转压力测试"]
+    subgraph External["components/ Standalone Test & Benchmark Components"]
+        CM["CoreMark (EEMBC)<br/>CPU scalar compute benchmark"]
+        MT["Memtester 4.6.0<br/>DRAM stability and bit-flip stress test"]
     end
 
-    subgraph Runtime["core/ 核心运行时组件"]
-        CLI["CLI Shell (msh)<br/>命令行编辑/历史/内置命令"]
-        LOG["Log & Format<br/>分级日志与格式化输出"]
-        BT["Backtrace<br/>异常调用栈回溯"]
+    subgraph Runtime["core/ Core Runtime Components"]
+        CLI["CLI Shell (msh)<br/>Line editing / history / built-in commands"]
+        LOG["Log & Format<br/>Leveled logging and formatted output"]
+        BT["Backtrace<br/>Exception call stack unwinding"]
         IMG["Image Loader<br/>zImage / uImage / bImage"]
-        VT["Virtual Terminal (VT)<br/>帧缓冲 ANSI 彩色终端"]
+        VT["Virtual Terminal (VT)<br/>Framebuffer ANSI color console"]
     end
 
-    subgraph BaseLib["lib/ 基础库组件"]
+    subgraph BaseLib["lib/ Base Library Components"]
         ELF["ELF32 / ELF64 Loader"]
-        FAT["FatFS 文件系统"]
+        FAT["FatFS Filesystem"]
         FDT["libfdt & fdt_wrapper"]
         MEM["TLSF / Malloc & Stdlib"]
     end
 ```
 
-## 组件索引
+## Component Index
 
-| 组件 | 源码目录 | 独立文档 |
+| Component | Source Directory | Documentation |
 | --- | --- | --- |
-| **CoreMark** | `components/coremark/` | [CoreMark 性能基准组件](/components/coremark/) |
-| **Memtester** | `components/memtester/` | [Memtester 内存测试组件](/components/memtester/) |
-| **CLI Shell** | `core/cli/` | [CLI 交互式 Shell 组件](/components/cli/) |
-| **Log & Format** | `core/log/` | [日志与格式化组件 (Log)](/components/log/) |
-| **Backtrace** | `core/backtrace/` | [异常调用栈回溯 (Backtrace)](/components/backtrace/) |
-| **Image Loader** | `core/image/` | [内核镜像加载器 (Image Loader)](/components/image-loader/) |
-| **Virtual Terminal (VT)** | `core/vt.c` | [虚拟文本终端 (VT)](/components/vt/) |
-| **基础库 (ELF/FatFS/FDT/Malloc)** | `lib/` | [基础库文档](/components/lib/) |
+| **CoreMark** | `components/coremark/` | [CoreMark Benchmark](/components/coremark/) |
+| **Memtester** | `components/memtester/` | [Memtester Memory Test](/components/memtester/) |
+| **CLI Shell** | `core/cli/` | [CLI Interactive Shell](/components/cli/) |
+| **Log & Format** | `core/log/` | [Logging & Formatting (Log)](/components/log/) |
+| **Backtrace** | `core/backtrace/` | [Exception Stack Backtrace](/components/backtrace/) |
+| **Image Loader** | `core/image/` | [Kernel Image Loader](/components/image-loader/) |
+| **Virtual Terminal (VT)** | `core/vt.c` | [Virtual Terminal (VT)](/components/vt/) |
+| **Base Libraries (ELF/FatFS/FDT/Malloc)** | `lib/` | [Base Libraries](/components/lib/) |

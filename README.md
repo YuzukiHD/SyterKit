@@ -1,17 +1,19 @@
 <div align="center">
 
-![SyterKit LOGO](docs/assets/SyterKit%20LOGO_Thin.png)
+![SyterKit LOGO](docs/assets/syterkit-logo.png)
 
 # SyterKit
 
-**A bare-metal firmware framework and bootloader toolkit for Allwinner SoCs**
+**A lightweight bare-metal firmware framework and bootloader toolkit**
 
 [![Build](https://github.com/YuzukiHD/SyterKit/actions/workflows/build.yml/badge.svg)](https://github.com/YuzukiHD/SyterKit/actions/workflows/build.yml)
 [![Test](https://github.com/YuzukiHD/SyterKit/actions/workflows/test.yml/badge.svg)](https://github.com/YuzukiHD/SyterKit/actions/workflows/test.yml)
 [![Release](https://img.shields.io/github/v/release/YuzukiHD/SyterKit)](https://github.com/YuzukiHD/SyterKit/releases)
 [![License: GPL-2.0](https://img.shields.io/badge/License-GPL--2.0-blue.svg)](LICENSE)
 
-[Documentation](docs/README.md) ·
+[Documentation](https://yuzukihd.github.io/SyterKit/) ·
+[中文文档](https://yuzukihd.github.io/SyterKit/zh-cn/) ·
+[Driver Reference](https://yuzukihd.github.io/SyterKit/drivers/) ·
 [API Reference](https://syterkit.yuzukihd.top/api/html/) ·
 [Report Bug](https://github.com/YuzukiHD/SyterKit/issues) ·
 [Request Feature](https://github.com/YuzukiHD/SyterKit/issues/new)
@@ -20,7 +22,7 @@
 
 ## Overview
 
-SyterKit is a small, static bare-metal firmware framework for Allwinner SoCs. It provides board bring-up, peripheral drivers, image loading, bootloader applications, and standalone firmware utilities for both ARM and RISC-V platforms.
+SyterKit is a small, static bare-metal firmware framework and bootloader toolkit for ARM and RISC-V platforms. It provides board bring-up, peripheral drivers, image loading, bootloader applications, and standalone firmware utilities.
 
 SyterKit uses GNU Make, Kconfig, Kbuild-style object lists, application-owned initialization, and Linux-style board device trees compiled to immutable C data by [dt2c](https://github.com/YuzukiTsuru/dt2c).
 
@@ -156,11 +158,10 @@ Detailed boot-header and media-layout documentation is available in the [documen
 
 ## Documentation
 
-- [Getting started and Allwinner boot flow](docs/README.md)
-- [Driver architecture](docs/driver-model.md)
-- [Compile-time device tree](docs/devicetree.md)
-- [Bare-metal Rust FFI](docs/rust-ffi.md)
-- [Generated API documentation](https://syterkit.yuzukihd.top/api/html/)
+- [Online Documentation (English)](https://yuzukihd.github.io/SyterKit/) · [中文文档](https://yuzukihd.github.io/SyterKit/zh-cn/)
+- [Driver Reference](https://yuzukihd.github.io/SyterKit/drivers/) · [Display Driver & Adding a New Panel](https://yuzukihd.github.io/SyterKit/drivers/display/)
+- [Documentation source (`website/`)](website/src/content/docs/index.mdx)
+- [Generated Doxygen API documentation](https://syterkit.yuzukihd.top/api/html/)
 
 ## Contributing
 
