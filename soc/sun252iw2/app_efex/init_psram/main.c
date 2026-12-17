@@ -32,15 +32,12 @@ static const sunxi_serial_t console = {
 
 /*
  * Match the board's PSRAM profile: the vendor "dram_para" table of the 32 MiB
- * W958 part, word for word (see lpsram_para_t in the driver). The clock is
- * 192 MHz: the parts on these boards are not stable at the 252 MHz of the
- * vendor table (instruction fetch from PSRAM fails on some boards, and the
- * upper 16 MiB shows intermittent bit errors). The host can set para[0] to
- * 252 for a single run.
+ * W958 part, word for word (see lpsram_para_t in the driver), 252 MHz
+ * included.
  */
 static sunxi_psram_t psram = {
 	.parameters = {
-		[0] = 192U,		/* dram_clk (MHz) */
+		[0] = 252U,		/* dram_clk (MHz) */
 		[1] = 8U,		/* dram_type: W958 */
 		[2] = 0x007bfffbU,	/* dram_zq */
 		[3] = 0x0U,		/* dram_odt_en */
