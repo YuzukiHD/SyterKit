@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0+
 
-use crate::{eprintln, println, Psram, Spif, SpifNor, StdoutUart};
+use crate::{Psram, Spif, SpifNor, StdoutUart};
 use crate::{CLOCK_TREE, CORE, TIMER};
 use syterkit_ffi::raw;
 
@@ -28,6 +28,12 @@ mod app_ffi {
     }
 }
 
+/* This SRAM app links into a 64 KiB region. Calling the C printk directly
+ * avoids pulling Rust's core::fmt machinery into the image, which would
+ * overflow the linker region. The message format matches the Rust macros. */
+const LOG_ERROR: i32 = 1;
+const LOG_INFO: i32 = 3;
+
 const YUZUKINEKO_PSRAM_BASE: usize = raw::SUNXI_PSRAM_BASE as usize;
 const YUZUKINEKO_PSRAM_SIZE: usize = 0x0100_0000;
 const YUZUKINEKO_HEAP_BASE: usize = YUZUKINEKO_PSRAM_BASE + 0x0010_0000;
@@ -43,7 +49,9 @@ pub fn main() -> i32 {
 
     let _ = CORE.show_banner_with_build_info(RUST_TOOLCHAIN);
     CLOCK_TREE.initialize();
-    println!("Hello World!");
+    unsafe {
+        raw::printk(LOG_INFO, b"Hello World!\n\0".as_ptr().cast());
+    }
     CLOCK_TREE.dump();
 
     #[cfg(syterkit_config_driver_psram)]
@@ -56,18 +64,39 @@ pub fn main() -> i32 {
             )
         } != 0
         {
-            eprintln!("PSRAM: invalid devicetree configuration");
+            unsafe {
+                raw::printk(
+                    LOG_ERROR,
+                    b"PSRAM: invalid devicetree configuration\n\0"
+                        .as_ptr()
+                        .cast(),
+                );
+            }
             return -1;
         }
 
         let mut psram = unsafe { Psram::from_raw(&mut raw_psram) };
 
         let _ = psram.initialize();
-        println!("LPSRAM Size = {} MB", psram.size_mb());
+        unsafe {
+            raw::printk(
+                LOG_INFO,
+                b"LPSRAM Size = %u MB\n\0".as_ptr().cast(),
+                psram.size_mb(),
+            );
+        }
     }
 
     if let Err(error) = CORE.malloc_init(YUZUKINEKO_HEAP_BASE, YUZUKINEKO_HEAP_SIZE) {
-        eprintln!("Heap: PSRAM heap initialization failed ({})", error);
+        unsafe {
+            raw::printk(
+                LOG_ERROR,
+                b"Heap: PSRAM heap initialization failed (%d)\n\0"
+                    .as_ptr()
+                    .cast(),
+                error,
+            );
+        }
         return error;
     }
 
@@ -76,7 +105,12 @@ pub fn main() -> i32 {
         app_ffi::sunxi_spif_dt_read_alias_ffi(&mut raw_spif, b"spif0\0".as_ptr().cast())
     } != 0
     {
-        eprintln!("SPIF: invalid devicetree configuration");
+        unsafe {
+            raw::printk(
+                LOG_ERROR,
+                b"SPIF: invalid devicetree configuration\n\0".as_ptr().cast(),
+            );
+        }
         return -1;
     }
 
@@ -89,19 +123,40 @@ pub fn main() -> i32 {
         )
     } != 0
     {
-        eprintln!("SPIF NOR: invalid devicetree configuration");
+        unsafe {
+            raw::printk(
+                LOG_ERROR,
+                b"SPIF NOR: invalid devicetree configuration\n\0"
+                    .as_ptr()
+                    .cast(),
+            );
+        }
         return -1;
     }
 
     let mut spif = unsafe { Spif::from_raw(&mut raw_spif) };
     if let Err(error) = spif.initialize() {
-        eprintln!("SPIF: controller init failed ({})", error);
+        unsafe {
+            raw::printk(
+                LOG_ERROR,
+                b"SPIF: controller init failed (%d)\n\0".as_ptr().cast(),
+                error,
+            );
+        }
         return error;
     }
 
     let mut nor = unsafe { SpifNor::from_raw(&mut raw_nor) };
     if let Err(error) = nor.detect() {
-        eprintln!("SPI NOR: no supported flash detected ({})", error);
+        unsafe {
+            raw::printk(
+                LOG_ERROR,
+                b"SPI NOR: no supported flash detected (%d)\n\0"
+                    .as_ptr()
+                    .cast(),
+                error,
+            );
+        }
         return error;
     }
 
@@ -114,7 +169,11 @@ pub fn main() -> i32 {
         match nor.read(0, buffer) {
             Ok(done) => done,
             Err(error) => {
-                eprintln!("SPI NOR: read failed ({})", error);
+                raw::printk(
+                    LOG_ERROR,
+                    b"SPI NOR: read failed (%d)\n\0".as_ptr().cast(),
+                    error,
+                );
                 return error;
             }
         }
@@ -123,12 +182,15 @@ pub fn main() -> i32 {
     let delta = (time_end - time_start).max(1);
     let kib_per_second = (u64::from(nor_read_done) * 1000)
         / (u64::from(delta) * 1024);
-    println!(
-        "SPI NOR: read {}KiB in {}ms, {}KiB/s",
-        nor_read_done / 1024,
-        delta,
-        kib_per_second
-    );
+    unsafe {
+        raw::printk(
+            LOG_INFO,
+            b"SPI NOR: read %uKiB in %ums, %uKiB/s\n\0".as_ptr().cast(),
+            nor_read_done / 1024,
+            delta,
+            kib_per_second as u32,
+        );
+    }
 
     unsafe { CORE.dump_hex(YUZUKINEKO_PSRAM_BASE, 0x40) };
     CORE.run_shell();
