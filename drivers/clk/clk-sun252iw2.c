@@ -17,6 +17,13 @@
 
 #define SUNXI_C907_CLK (600)
 
+/* USB PHY impedance calibration: eFuse res[7:4] in the SID res word. */
+#define SUNXI_SID_RES_REG    (SUNXI_SID_BASE + 0x18U)
+#define SUNXI_USB_RES_CTRL   (SUNXI_SYSCTRL_BASE + 0x178U)
+#define SUNXI_USB_RES_KEY    (0x19370000U)
+#define SUNXI_USB_RES_SHIFT  (4U)
+#define SUNXI_USB_RES_MASK   (0xfU)
+
 #define PLL_CPU_UPDATE_OFFSET	   (26)
 #define PLL_CPU_LOCK_OFFSET	   (28)
 #define PLL_CPU_LOCK_ENABLE_OFFSET (29)
@@ -208,13 +215,35 @@ static inline void sunxi_set_dma_clk(void)
 }
 
 /**
+ * @brief Calibrate the USB PHY impedance from the eFuse res field.
+ * @details Mirrors the vendor boot0 early init: when the SID res word is
+ *          non-zero, its bits 7:4 select the USB PHY resistance trim in
+ *          SYSCTRL + 0x178 with the 0x1937 write key. This is USB PHY
+ *          calibration, not the PSRAM ZQ calibration (dram_zq in libpsram).
+ */
+static void sunxi_usb_res_calibrate(void)
+{
+	uint32_t res_word = readl(SUNXI_SID_RES_REG);
+	uint32_t res_val;
+
+	if (res_word == 0U)
+		return;
+
+	res_val = (res_word >> SUNXI_USB_RES_SHIFT) & SUNXI_USB_RES_MASK;
+	writel(SUNXI_USB_RES_KEY | res_val, SUNXI_USB_RES_CTRL);
+	pr_debug("USB PHY res calibration = 0x%x\n", res_val);
+}
+
+/**
  * @brief Initialize the SoC clocks.
- * @details Configures the CPU PLL, peripheral PLL, RISC-V clock selection, AHB
- *          and APB clock sources, MBUS clock, and DMA clock by invoking the
+ * @details Performs the early USB PHY resistance calibration, then configures
+ *          the CPU PLL, peripheral PLL, RISC-V clock selection, AHB and APB
+ *          clock sources, MBUS clock, and DMA clock by invoking the
  *          corresponding setup routines in sequence.
  */
 void sunxi_clk_init(void)
 {
+	sunxi_usb_res_calibrate();
 	sunxi_set_cpux_pll();
 	sunxi_set_pll_periph0();
 	sunxi_set_riscv_clk_sel();
