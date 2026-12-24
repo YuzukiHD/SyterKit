@@ -38,12 +38,15 @@
 	psram0: psram-controller {
 		compatible = "allwinner,sunxi-psram";
 		/*
-		 * The vendor dram_para table of the 32 MiB W958: clk type zq odt
-		 * para1 para2 mr0..mr3 tpr0..tpr13, 252 MHz included.
+		 * The dram_para table of the 32 MiB W958: clk type zq odt para1
+		 * para2 mr0..mr3 tpr0..tpr13. 252 MHz with the UI delay training
+		 * result baked in: dram_tpr4 = 0x9c099c09 and dram_tpr10 =
+		 * 0x851d0000 (trained bit31 skips the scan at boot). The VCC-PSRAM
+		 * rail needs C7 2.2 uF + C25 2.2 uF for 252 MHz stability.
 		 */
 		allwinner,psram-parameters = <252 8 0x7bfffb 0 0x20 0
 					      0 0 0 0
-					      0 0 0 0 0 0 0 0 0 0 0 0x00ff44ff 0 0>;
+					      0 0 0 0 0x9c099c09 0 0 0 0 0 0x851d0000 0x00ff44ff 0 0>;
 		status = "okay";
 	};
 

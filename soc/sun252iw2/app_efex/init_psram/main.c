@@ -31,9 +31,13 @@ static const sunxi_serial_t console = {
 };
 
 /*
- * Match the board's PSRAM profile: the vendor "dram_para" table of the 32 MiB
- * W958 part, word for word (see lpsram_para_t in the driver), 252 MHz
- * included.
+ * Match the board's PSRAM profile: the "dram_para" table of the 32 MiB W958
+ * part (see lpsram_para_t in include/drivers/psram/lpsram.h). The clock is
+ * 252 MHz with the UI delay training result from dram_tpr10 = 0x051d0000
+ * baked in: dram_tpr4 = 0x9c099c09 (RDQS center -28, WDQ center 9) and
+ * dram_tpr10 = 0x851d0000 (bit 31 marks training done and skips the scan at
+ * boot; bits 24/26 keep UI delay training and skip the DQ eye scan). The
+ * VCC-PSRAM rail needs C7 2.2 uF + C25 2.2 uF for 252 MHz.
  */
 static sunxi_psram_t psram = {
 	.parameters = {
@@ -47,7 +51,10 @@ static sunxi_psram_t psram = {
 		[7] = 0x0U,		/* dram_mr1 */
 		[8] = 0x0U,		/* dram_mr2 */
 		[9] = 0x0U,		/* dram_mr3 */
-		/* [10]..[20]: dram_tpr0..dram_tpr10, all 0 */
+		/* [10]..[13]: dram_tpr0..dram_tpr3, 0 */
+		[14] = 0x9c099c09U,	/* dram_tpr4: UI delay training result at 252 MHz */
+		/* [15]..[19]: dram_tpr5..dram_tpr9, 0 */
+		[20] = 0x851d0000U,	/* dram_tpr10: UI delay trained (bit31), training config bits 16/18/19/20/24/26 */
 		[21] = 0x00ff44ffU,	/* dram_tpr11: RDQ window */
 		/* [22], [23]: dram_tpr12, dram_tpr13, 0 */
 	},

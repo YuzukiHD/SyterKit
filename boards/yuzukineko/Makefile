@@ -1,6 +1,9 @@
 # SPDX-License-Identifier: GPL-2.0+
 include $(srctree)/boards/Makefile.common
+board-soc := sun252iw2
 apps-sram-y := app
+
+board-libs-$(CONFIG_DRIVER_PSRAM) := $(soc-lib-dir)/libpsram.a
 
 ifeq ($(CONFIG_ARCH_RISCV32)$(CONFIG_DRIVER_PSRAM),yy)
 apps-sram-y += spinor-boot
