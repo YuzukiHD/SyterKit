@@ -51,9 +51,10 @@ _start:
 	ldr	r0, =_sbss
 	ldr	r1, =_ebss
 	mov	r2, #0
+1:
 	cmp	r0, r1
 	strlo	r2, [r0], #4
-	blo	.Lclear_bss
+	blo	1b
 	bx	lr
 
 	.size _start, . - _start
