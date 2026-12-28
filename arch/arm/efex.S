@@ -17,6 +17,18 @@ _start:
 
 .Lreset:
 	stmfd	sp!, {r4, lr}
+
+	/*
+	 * The compiler emits NEON for plain C code and the Boot ROM leaves the
+	 * unit disabled: enable CP10/CP11 and FPEXC.EN before the first of it.
+	 */
+	mrc	p15, 0, r0, c1, c0, 2
+	orr	r0, r0, #(0xf << 20)
+	mcr	p15, 0, r0, c1, c0, 2
+	isb
+	mov	r0, #0x40000000
+	vmsr	fpexc, r0
+
 	bl	.Lclear_bss
 
 	/* BootROM enters with the instruction cache disabled. */
