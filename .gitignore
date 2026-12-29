@@ -27,3 +27,5 @@ boards/*/load_c906/c906_firmware/build/
 /website/node_modules/
 /website/dist/
 /website/.astro/
+.claude/
+.mcp*
