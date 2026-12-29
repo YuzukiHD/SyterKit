@@ -27,7 +27,9 @@
 #include <drivers/sid/sid.h>
 #include <drivers/spi/spi.h>
 #include <dt-compatible/sid-dt.h>
+#ifdef CONFIG_ARCH_CPU_E907
 #include <e907/sysmap.h>
+#endif
 
 /**
  * @brief Print the SoC identification banner for the Avaota F1 board.
@@ -50,7 +52,11 @@ void show_chip()
 	chip_sid[3] = sunxi_efuse_sram_read(&sid, 0xcU);
 
 	pr_info("Model: AvaotaSBC Avaota F1 board.\n");
+#ifdef CONFIG_ARCH_CPU_A27L2
+	pr_info("Core: Andes A27L2 RISC-V Core.\n");
+#else
 	pr_info("Core: XuanTie E907 RISC-V Core.\n");
+#endif
 	pr_info("Chip SID = %08x%08x%08x%08x\n", chip_sid[0], chip_sid[1], chip_sid[2], chip_sid[3]);
 }
 
@@ -88,6 +94,7 @@ int sunxi_hosc_detect(void)
 	}
 }
 
+#ifdef CONFIG_ARCH_CPU_E907
 /**
  * @brief Populate the system memory map with the SoC address regions.
  *
@@ -105,6 +112,7 @@ void sysmap_init(void)
 	sysmap_add_mem_region(0x69000000, 0x17000000, SYSMAP_MEM_ATTR_DEVICE);
 	sysmap_add_mem_region(0x80000000, 0x7FFFFFFF, SYSMAP_MEM_ATTR_RAM);
 }
+#endif
 
 /**
  * @brief Reset the system using the PRCM and RTC watchdog.

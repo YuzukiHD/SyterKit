@@ -205,10 +205,14 @@ int cmd_fault(int argc, const char **argv)
 	return 0;
 }
 
+#ifdef CONFIG_ARCH_CPU_E907
 msh_declare_command(a27l2);
+#endif
 
 const msh_command_entry commands[] = {
+#ifdef CONFIG_ARCH_CPU_E907
 	msh_define_command(a27l2),
+#endif
 	msh_define_command(load),
 	msh_define_command(read),
 	msh_define_command(write),

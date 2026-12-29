@@ -2,5 +2,7 @@
 
 config BOARD_AVAOTA_F1
 	bool "Avaota F1"
-	depends on ARCH_RISCV32 && ARCH_CPU_E907
+	depends on ARCH_RISCV32 && (ARCH_CPU_E907 || ARCH_CPU_A27L2)
+	# the BROM starts the E907, which hands over to the A27L2
+	select ARCH_BOOT if ARCH_CPU_A27L2
 	select SOC_SUN300IW1
