@@ -51,8 +51,9 @@ void set_timer_count(void)
 /*
  * @brief Read a coherent 64-bit RISC-V time counter.
  * @return Counter value in hardware timer ticks.
+ * @note Weak: cores without the time CSR read a memory-mapped counter instead.
  */
-uint64_t get_arch_counter(void)
+uint64_t __attribute__((weak)) get_arch_counter(void)
 {
 #if __riscv_xlen == 32
 	uint32_t upper, lower, upper_new;

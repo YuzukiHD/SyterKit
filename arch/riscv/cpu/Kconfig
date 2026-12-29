@@ -17,6 +17,10 @@ config ARCH_CPU_C906
 	bool "Xuantie C906"
 	depends on ARCH_RISCV64
 
+config ARCH_CPU_A27L2
+	bool "Andes A27L2"
+	depends on ARCH_RISCV32
+
 endchoice
 
 config ARCH_MTVT
@@ -38,6 +42,7 @@ config ARCH_EXTRA_CFLAG
 	default "-mcpu=e907f" if ARCH_CPU_E907
 	default "-mtune=c907" if ARCH_CPU_C907
 	default "-mtune=c906" if ARCH_CPU_C906
+	default "" if ARCH_CPU_A27L2
 
 config ARCH_RISCV64_ABI_LP64
 	bool "Use the integer-only LP64 ABI"
