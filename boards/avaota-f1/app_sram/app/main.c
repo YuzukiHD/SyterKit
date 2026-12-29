@@ -205,7 +205,10 @@ int cmd_fault(int argc, const char **argv)
 	return 0;
 }
 
+msh_declare_command(a27l2);
+
 const msh_command_entry commands[] = {
+	msh_define_command(a27l2),
 	msh_define_command(load),
 	msh_define_command(read),
 	msh_define_command(write),
