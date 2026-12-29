@@ -12,7 +12,6 @@
 #include <mmu.h>
 
 #include <dt2c/driver.h>
-#include <drivers/clk/sun300iw1/clk.h>
 #include <drivers/dram/dram.h>
 #include <drivers/clk/sun300iw1/reg.h>
 #include <drivers/dram/sun300iw1/reg.h>
@@ -93,6 +92,23 @@ static int ns_to_t(dram_para_t *para, int nanoseconds)
 
 	// Return the time in clock cycles, rounded up
 	return DIV_ROUND_UP(ctrl_freq * nanoseconds, 1000);
+}
+
+/** @brief ns_to_t() with a lower bound. */
+static uint32_t ns_to_t_min(dram_para_t *para, int nanoseconds, uint32_t min_cycles)
+{
+	return max((uint32_t)ns_to_t(para, nanoseconds), min_cycles);
+}
+
+/**
+ * @brief Report whether the SoC is resuming from standby.
+ *
+ * DRAM content is being held in self refresh in that case, so it must neither
+ * be re-initialized from scratch nor overwritten by a memory test.
+ */
+static bool dram_is_standby_resume(const sunxi_dram_t *dram)
+{
+	return (readl(dram->registers.r_prcm.base + 0x1c0U) & 0xfU) == 1U;
 }
 
 /**
@@ -192,149 +208,195 @@ static void eye_delay_compensation(const sunxi_dram_t *dram, dram_para_t *para) 
 
 	// Set CK CS delay based on dram_tpr10
 	setbits_le32((dram->registers.mctl_phy.base + MCTL_PHY_ACIOCR1(2)), (para->dram_tpr10 & 0x0f) << 8);
-	setbits_le32((dram->registers.mctl_phy.base + MCTL_PHY_ACIOCR1(3)), (para->dram_tpr10 & 0x0f) << 8);
-	setbits_le32((dram->registers.mctl_phy.base + MCTL_PHY_ACIOCR1(28)), (para->dram_tpr10 & 0xf00) >> 4);
+	setbits_le32((dram->registers.mctl_phy.base + MCTL_PHY_ACIOCR1(3)), para->dram_tpr10 & 0xf00);
+	setbits_le32((dram->registers.mctl_phy.base + MCTL_PHY_ACIOCR1(28)), (para->dram_tpr10 >> 4) & 0xf00);
+}
+
+/** @brief Controller timing values, in controller clock cycles. */
+typedef struct {
+	uint32_t tccd, tfaw, trrd, trcd, trc;
+	uint32_t txp, twtr, trtp, twr, trp, tras;
+	uint32_t trfc, trefi;
+} sun300iw1_dram_timing_t;
+
+/** @brief Take the timings from dram_tpr0..2, used when dram_tpr13 bit 1 is set. */
+static void mctl_load_timing(const dram_para_t *para, sun300iw1_dram_timing_t *t)
+{
+	const uint32_t tpr0 = para->dram_tpr0, tpr1 = para->dram_tpr1, tpr2 = para->dram_tpr2;
+
+	t->tccd = (tpr0 >> 21) & 0x7;
+	t->tfaw = (tpr0 >> 15) & 0x3f;
+	t->trrd = (tpr0 >> 11) & 0xf;
+	t->trcd = (tpr0 >> 6) & 0x1f;
+	t->trc = tpr0 & 0x3f;
+
+	t->txp = (tpr1 >> 23) & 0x1f;
+	t->twtr = (tpr1 >> 20) & 0x7;
+	t->trtp = (tpr1 >> 15) & 0x1f;
+	t->twr = (tpr1 >> 11) & 0xf;
+	t->trp = (tpr1 >> 6) & 0x1f;
+	t->tras = tpr1 & 0x3f;
+
+	t->trfc = (tpr2 >> 12) & 0x1ff;
+	t->trefi = tpr2 & 0xfff;
+}
+
+/**
+ * @brief Compute the timings from the DRAM type and clock.
+ *
+ * The result is also stored back to dram_tpr0..2.
+ */
+static void mctl_auto_timing(dram_para_t *para, sun300iw1_dram_timing_t *t)
+{
+	const uint32_t type = para->dram_type;
+	const uint32_t refresh_mode = (para->dram_tpr4 >> 12) & 0xf;
+
+	t->tccd = 2;
+
+	switch (type) {
+	case SUNXI_DRAM_TYPE_DDR2:
+		t->tfaw = ns_to_t(para, 50);
+		t->trrd = ns_to_t(para, 10);
+		t->trcd = ns_to_t(para, 20);
+		t->trc = ns_to_t(para, 65);
+		t->txp = 2;
+		t->twtr = ns_to_t(para, 8);
+		t->trp = ns_to_t(para, 15);
+		t->twr = t->trp;
+		t->tras = ns_to_t(para, 45);
+		t->trfc = ns_to_t(para, 328);
+		t->trefi = DIV_ROUND_UP(ns_to_t(para, 7800), 32);
+		break;
+	case SUNXI_DRAM_TYPE_DDR3:
+		t->twtr = ns_to_t_min(para, 8, 2);
+		t->twr = ns_to_t_min(para, 15, 2);
+		if (para->dram_clk <= 800) {
+			t->tfaw = ns_to_t(para, 50);
+			t->trrd = ns_to_t_min(para, 10, 2);
+			t->trcd = ns_to_t(para, 15);
+			t->trp = t->trcd;
+			t->trc = ns_to_t(para, 53);
+			t->tras = ns_to_t(para, 38);
+			t->txp = t->twtr;
+		} else {
+			t->tfaw = ns_to_t(para, 35);
+			t->trrd = ns_to_t_min(para, 6, 2);
+			t->trcd = ns_to_t(para, 14);
+			t->trp = t->trcd;
+			t->trc = ns_to_t(para, 48);
+			t->tras = ns_to_t(para, 34);
+			t->txp = t->trrd;
+		}
+		t->trfc = ns_to_t(para, 350);
+		t->trefi = DIV_ROUND_UP(ns_to_t(para, 7800), 32);
+		break;
+	case SUNXI_DRAM_TYPE_LPDDR2:
+	case SUNXI_DRAM_TYPE_LPDDR3:
+		t->tfaw = ns_to_t_min(para, 50, 4);
+		t->trrd = ns_to_t_min(para, 10, 1);
+		t->trcd = ns_to_t_min(para, 24, 2);
+		t->trc = ns_to_t(para, 70);
+		t->twtr = ns_to_t_min(para, 8, 2);
+		t->txp = (type == SUNXI_DRAM_TYPE_LPDDR2) ? ns_to_t_min(para, 8, 1) : t->twtr;
+		t->twr = ns_to_t_min(para, 15, 2);
+		t->trp = ns_to_t(para, 17);
+		t->tras = ns_to_t(para, 42);
+		t->trfc = ns_to_t(para, 210);
+		t->trefi = DIV_ROUND_UP(ns_to_t(para, 3900), 32);
+		break;
+	default:
+		t->tfaw = 16;
+		t->trrd = 3;
+		t->trcd = 6;
+		t->trc = 20;
+		t->txp = 10;
+		t->twtr = 3;
+		t->twr = 8;
+		t->trp = 6;
+		t->tras = 14;
+		t->trfc = 128;
+		t->trefi = 98;
+		break;
+	}
+	t->trtp = t->twtr;
+
+	/* dram_tpr4[15:12] asks for more frequent refresh: 1 = 3.9us, 2 = 1.95us */
+	if (refresh_mode == 1 || refresh_mode == 2) {
+		const bool ddr = (type == SUNXI_DRAM_TYPE_DDR2) || (type == SUNXI_DRAM_TYPE_DDR3);
+
+		t->trefi /= (refresh_mode == 1) ? (ddr ? 2 : 1) : (ddr ? 4 : 2);
+	}
+
+	para->dram_tpr0 = (t->tccd << 21) | (t->tfaw << 15) | (t->trrd << 11) | (t->trcd << 6) | t->trc;
+	para->dram_tpr1 = (t->txp << 23) | (t->twtr << 20) | (t->trtp << 15) | (t->twr << 11) | (t->trp << 6) | t->tras;
+	para->dram_tpr2 = (t->trfc << 12) | t->trefi;
+}
+
+/** @brief A mode register from the parameters wins when its upper half is set. */
+static void mctl_default_mr(uint32_t *mr, uint32_t value)
+{
+	if ((*mr >> 16) == 0U)
+		*mr = value;
 }
 
 /**
  * @brief Set the DRAM timing parameters for the specified DRAM type.
- * 
- * This function configures various timing parameters for the DRAM controller
- * based on the DRAM type and clock speed specified in the `dram_para_t` structure.
- * It sets the timing values for the DRAM and writes them to the appropriate registers.
- * The function supports multiple DRAM types, including DDR2, DDR3, LPDDR2, and LPDDR3.
- * 
- * The following parameters are configured:
- * - DRAM timing values (e.g., tCCD, tFAW, tRCD, tRP, tCAS latency, etc.)
- * - Mode register values (mr0, mr1, mr2, mr3)
- * - Initialization timing (e.g., tdinit0, tdinit1, tdinit2, tdinit3)
- * 
- * @param para Pointer to a structure that contains the DRAM parameters, including:
- *             - dram_type: The type of DRAM (e.g., DDR2, DDR3, LPDDR2, LPDDR3).
- *             - dram_clk: The DRAM clock frequency in MHz.
- *             - dram_mr1: Value to be written to the MR1 register.
- *             - Other parameters related to the DRAM configuration.
- * 
- * @note The function uses the `ns_to_t` helper function to convert nanosecond values
- *       to clock cycles based on the DRAM clock frequency.
- *       The DRAM type and clock speed influence the specific values of the timing parameters.
- * 
+ *
+ * Timings are computed from the DRAM type and clock, or taken from dram_tpr0..2
+ * when dram_tpr13 bit 1 is set, and written together with the mode registers
+ * and the initialization delays. The values follow the vendor V1.05 driver.
+ *
+ * @param dram Pointer to the DRAM instance.
+ * @param para Pointer to the DRAM parameters; dram_mr0..3 and dram_tpr0..2 are
+ *             updated with the values in use.
  */
 static void mctl_set_timing_params(const sunxi_dram_t *dram, dram_para_t *para)
 {
-	/* DRAM_TPR0 */
-	uint8_t tccd = 2;
-	uint8_t tfaw;
-	uint8_t trrd;
-	uint8_t trcd;
-	uint8_t trc;
+	const uint32_t clk = para->dram_clk;
+	sun300iw1_dram_timing_t t;
 
-	/* DRAM_TPR1 */
-	uint8_t txp;
-	uint8_t twtr;
-	uint8_t trtp = 4;
-	uint8_t twr;
-	uint8_t trp;
-	uint8_t tras;
+	uint32_t tcksrx, tckesr, trd2wr, twr2rd, trasmax, twtp, tcke, tmod, tmrd, tmrw;
+	uint32_t tcl, tcwl, t_rdata_en, wr_latency;
+	uint32_t mr0 = 0, mr1 = 0, mr2 = 0, mr3 = 0;
+	uint32_t tdinit0, tdinit1, tdinit2, tdinit3;
 
-	/* DRAM_TPR2 */
-	uint16_t trefi;
-	uint16_t trfc;
-
-	uint8_t tcksrx;
-	uint8_t tckesr;
-	uint8_t trd2wr;
-	uint8_t twr2rd;
-	uint8_t trasmax;
-	uint8_t twtp;
-	uint8_t tcke;
-	uint8_t tmod;
-	uint8_t tmrd;
-	uint8_t tmrw;
-
-	uint8_t tcl;
-	uint8_t tcwl;
-	uint8_t t_rdata_en;
-	uint8_t wr_latency;
-
-	uint32_t mr0;
-	uint32_t mr1;
-	uint32_t mr2;
-	uint32_t mr3;
-
-	uint32_t tdinit0;
-	uint32_t tdinit1;
-	uint32_t tdinit2;
-	uint32_t tdinit3;
+	if (para->dram_tpr13 & (1 << 1))
+		mctl_load_timing(para, &t);
+	else
+		mctl_auto_timing(para, &t);
 
 	switch (para->dram_type) {
 	case SUNXI_DRAM_TYPE_DDR2:
-		/* DRAM_TPR0 */
-		tfaw = ns_to_t(para, 50);
-		trrd = ns_to_t(para, 10);
-		trcd = ns_to_t(para, 20);
-		trc = ns_to_t(para, 65);
-
-		/* DRAM_TPR1 */
-		txp = 2;
-		twtr = ns_to_t(para, 8);
-		twr = ns_to_t(para, 15);
-		trp = ns_to_t(para, 15);
-		tras = ns_to_t(para, 45);
-
-		/* DRAM_TRP2 */
-		trfc = ns_to_t(para, 328);
-		trefi = ns_to_t(para, 7800) / 32;
-
-		trasmax = para->dram_clk / 30;
-		if (para->dram_clk < 409) {
+		if (clk <= 409) {
 			t_rdata_en = 1;
 			tcl = 3;
-			mr0 = 0x06a3;
+			mr0 = 0x0a63;
 		} else {
 			t_rdata_en = 2;
 			tcl = 4;
 			mr0 = 0x0e73;
 		}
-		tmrd = 2;
-		twtp = twr + 5;
+		mr1 = para->dram_mr1;
+		tcwl = 3;
+		wr_latency = 1;
+		trasmax = clk / 30;
+		twtp = t.twr + 5;
+		twr2rd = t.twtr + 5;
+		trd2wr = 4;
 		tcksrx = 5;
 		tckesr = 4;
-		trd2wr = 4;
 		tcke = 3;
 		tmod = 12;
-		wr_latency = 1;
+		tmrd = 2;
 		tmrw = 0;
-		twr2rd = twtr + 5;
-		tcwl = 0;
 
-		mr1 = para->dram_mr1;
-		mr2 = 0;
-		mr3 = 0;
-
-		tdinit0 = 200 * para->dram_clk + 1;
-		tdinit1 = 100 * para->dram_clk / 1000 + 1;
-		tdinit2 = 200 * para->dram_clk + 1;
-		tdinit3 = 1 * para->dram_clk + 1;
-
+		tdinit0 = 400 * clk + 1;
+		tdinit1 = 500 * clk / 1000 + 1;
+		tdinit2 = 200 * clk + 1;
+		tdinit3 = 1 * clk + 1;
 		break;
 	case SUNXI_DRAM_TYPE_DDR3:
-		trfc = ns_to_t(para, 350);
-		trefi = ns_to_t(para, 7800) / 32 + 1; // XXX
-
-		twtr = ns_to_t(para, 8) + 2; // + 2 ? XXX
-		/* Only used by trd2wr calculation, which gets discard below */
-		//		twr		= max(ns_to_t(para, 15), 2);
-		trrd = max(ns_to_t(para, 10), 2);
-		txp = max(ns_to_t(para, 10), 2);
-
-		if (para->dram_clk <= 800) {
-			tfaw = ns_to_t(para, 50);
-			trcd = ns_to_t(para, 15);
-			trp = ns_to_t(para, 15);
-			trc = ns_to_t(para, 53);
-			tras = ns_to_t(para, 38);
-
+		if (clk <= 800) {
 			mr0 = 0x1c70;
 			mr2 = 0x18;
 			tcl = 6;
@@ -342,12 +404,6 @@ static void mctl_set_timing_params(const sunxi_dram_t *dram, dram_para_t *para)
 			tcwl = 4;
 			t_rdata_en = 4;
 		} else {
-			tfaw = ns_to_t(para, 35);
-			trcd = ns_to_t(para, 14);
-			trp = ns_to_t(para, 14);
-			trc = ns_to_t(para, 48);
-			tras = ns_to_t(para, 34);
-
 			mr0 = 0x1e14;
 			mr2 = 0x20;
 			tcl = 7;
@@ -355,183 +411,131 @@ static void mctl_set_timing_params(const sunxi_dram_t *dram, dram_para_t *para)
 			tcwl = 5;
 			t_rdata_en = 5;
 		}
-
-		trasmax = para->dram_clk / 30;
-		twtp = tcwl + 2 + twtr; // WL+BL/2+tWTR
-		/* Gets overwritten below */
-		//		trd2wr		= tcwl + 2 + twr;		// WL+BL/2+tWR
-		twr2rd = tcwl + twtr; // WL+tWTR
-
-		tdinit0 = 500 * para->dram_clk + 1; // 500 us
-		tdinit1 = 360 * para->dram_clk / 1000 + 1; // 360 ns
-		tdinit2 = 200 * para->dram_clk + 1; // 200 us
-		tdinit3 = 1 * para->dram_clk + 1; //   1 us
-
 		mr1 = para->dram_mr1;
-		mr3 = 0;
-		tcke = 3;
+		trasmax = clk / 30;
+		twtp = tcwl + 2 + t.twr; // WL+BL/2+tWR
+		twr2rd = tcwl + 2 + t.twtr; // WL+BL/2+tWTR
+		trd2wr = (((para->dram_tpr13 & 0xc) != 0x04) && clk > 912) ? 6 : 5;
 		tcksrx = 5;
 		tckesr = 4;
-		if (((para->dram_tpr13 & 0xc) == 0x04) || para->dram_clk < 912)
-			trd2wr = 5;
-		else
-			trd2wr = 6;
-
+		tcke = 3;
 		tmod = 12;
 		tmrd = 4;
 		tmrw = 0;
 
+		tdinit0 = 500 * clk + 1; // 500 us
+		tdinit1 = 360 * clk / 1000 + 1; // 360 ns
+		tdinit2 = 200 * clk + 1; // 200 us
+		tdinit3 = 1 * clk + 1; //   1 us
 		break;
 	case SUNXI_DRAM_TYPE_LPDDR2:
-		tfaw = max(ns_to_t(para, 50), 4);
-		trrd = max(ns_to_t(para, 10), 1);
-		trcd = max(ns_to_t(para, 24), 2);
-		trc = ns_to_t(para, 70);
-		txp = ns_to_t(para, 8);
-		if (txp < 2) {
-			txp++;
-			twtr = 2;
-		} else {
-			twtr = txp;
-		}
-		twr = max(ns_to_t(para, 15), 2);
-		trp = ns_to_t(para, 17);
-		tras = ns_to_t(para, 42);
-		trefi = ns_to_t(para, 3900) / 32;
-		trfc = ns_to_t(para, 210);
-
-		trasmax = para->dram_clk / 60;
-		mr3 = para->dram_mr3;
-		twtp = twr + 5;
+		mr1 = 195;
 		mr2 = 6;
-		mr1 = 5;
+		mr3 = para->dram_mr3;
+		tcl = 4;
+		tcwl = 2;
+		wr_latency = 1;
+		t_rdata_en = 3;
+		trasmax = clk / 60;
+		twtp = t.twr + 5;
+		twr2rd = t.twtr + 5;
+		trd2wr = 10;
 		tcksrx = 5;
 		tckesr = 5;
-		trd2wr = 10;
 		tcke = 2;
 		tmod = 5;
 		tmrd = 5;
 		tmrw = 3;
-		tcl = 4;
-		wr_latency = 1;
-		t_rdata_en = 1;
 
-		tdinit0 = 200 * para->dram_clk + 1;
-		tdinit1 = 100 * para->dram_clk / 1000 + 1;
-		tdinit2 = 11 * para->dram_clk + 1;
-		tdinit3 = 1 * para->dram_clk + 1;
-		twr2rd = twtr + 5;
-		tcwl = 2;
-		mr1 = 195;
-		mr0 = 0;
-
+		tdinit0 = 200 * clk + 1;
+		tdinit1 = 100 * clk / 1000 + 1;
+		tdinit2 = 11 * clk + 1;
+		tdinit3 = 1 * clk + 1;
 		break;
 	case SUNXI_DRAM_TYPE_LPDDR3:
-		tfaw = max(ns_to_t(para, 50), 4);
-		trrd = max(ns_to_t(para, 10), 1);
-		trcd = max(ns_to_t(para, 24), 2);
-		trc = ns_to_t(para, 70);
-		twtr = max(ns_to_t(para, 8), 2);
-		twr = max(ns_to_t(para, 15), 2);
-		trp = ns_to_t(para, 17);
-		tras = ns_to_t(para, 42);
-		trefi = ns_to_t(para, 3900) / 32;
-		trfc = ns_to_t(para, 210);
-		txp = twtr;
-
-		trasmax = para->dram_clk / 60;
-		if (para->dram_clk < 800) {
-			tcwl = 4;
-			wr_latency = 3;
-			t_rdata_en = 6;
-			mr2 = 12;
-		} else {
+		if (clk <= 800) {
 			tcwl = 3;
-			tcke = 6;
+			tcl = 6;
 			wr_latency = 2;
 			t_rdata_en = 5;
 			mr2 = 10;
+		} else {
+			tcwl = 4;
+			tcl = 7;
+			wr_latency = 3;
+			t_rdata_en = 6;
+			mr2 = 12;
 		}
-		twtp = tcwl + 5;
-		tcl = 7;
+		mr1 = 195;
 		mr3 = para->dram_mr3;
+		trasmax = clk / 60;
+		twtp = tcwl + 5 + t.twr;
+		twr2rd = tcwl + 5 + t.twtr;
+		trd2wr = 13;
 		tcksrx = 5;
 		tckesr = 5;
-		trd2wr = 13;
 		tcke = 3;
 		tmod = 12;
-		tdinit0 = 400 * para->dram_clk + 1;
-		tdinit1 = 500 * para->dram_clk / 1000 + 1;
-		tdinit2 = 11 * para->dram_clk + 1;
-		tdinit3 = 1 * para->dram_clk + 1;
 		tmrd = 5;
 		tmrw = 5;
-		twr2rd = tcwl + twtr + 5;
-		mr1 = 195;
-		mr0 = 0;
 
+		tdinit0 = 200 * clk + 1;
+		tdinit1 = 100 * clk / 1000 + 1;
+		tdinit2 = 11 * clk + 1;
+		tdinit3 = 1 * clk + 1;
 		break;
 	default:
-		trfc = 128;
-		trp = 6;
-		trefi = 98;
-		txp = 10;
-		twr = 8;
-		twtr = 3;
-		tras = 14;
-		tfaw = 16;
-		trc = 20;
-		trcd = 6;
-		trrd = 3;
-
-		twr2rd = 8; // 48(sp)
-		tcksrx = 4; // t1
-		tckesr = 3; // t4
-		trd2wr = 4; // t6
-		trasmax = 27; // t3
-		twtp = 12; // s6
-		tcke = 2; // s8
-		tmod = 6; // t0
-		tmrd = 2; // t5
-		tmrw = 0; // a1
-		tcwl = 3; // a5
-		tcl = 3; // a0
-		wr_latency = 1; // a7
-		t_rdata_en = 1; // a4
-		mr3 = 0; // s0
-		mr2 = 0; // t2
-		mr1 = 0; // s1
-		mr0 = 0; // a3
-		tdinit3 = 0; // 40(sp)
-		tdinit2 = 0; // 32(sp)
-		tdinit1 = 0; // 24(sp)
-		tdinit0 = 0; // 16(sp)
-
+		twr2rd = 8;
+		tcksrx = 4;
+		tckesr = 3;
+		trd2wr = 4;
+		trasmax = 27;
+		twtp = 12;
+		tcke = 2;
+		tmod = 6;
+		tmrd = 2;
+		tmrw = 0;
+		tcwl = 3;
+		tcl = 3;
+		wr_latency = 1;
+		t_rdata_en = 1;
+		tdinit3 = 0;
+		tdinit2 = 0;
+		tdinit1 = 0;
+		tdinit0 = 0;
 		break;
 	}
 
+	/* tRTP + tRP must cover CL + 2 */
+	if (t.trtp + t.trp < tcl + 2)
+		t.trtp = tcl + 2 - t.trp;
+
 	/* Set mode registers */
-	writel(mr0, (dram->registers.mctl_phy.base + MCTL_PHY_DRAM_MR0));
-	writel(mr1, (dram->registers.mctl_phy.base + MCTL_PHY_DRAM_MR1));
-	writel(mr2, (dram->registers.mctl_phy.base + MCTL_PHY_DRAM_MR2));
-	writel(mr3, (dram->registers.mctl_phy.base + MCTL_PHY_DRAM_MR3));
+	mctl_default_mr(&para->dram_mr0, mr0);
+	mctl_default_mr(&para->dram_mr1, mr1);
+	mctl_default_mr(&para->dram_mr2, mr2);
+	mctl_default_mr(&para->dram_mr3, mr3);
+	writel(para->dram_mr0 & 0xffff, (dram->registers.mctl_phy.base + MCTL_PHY_DRAM_MR0));
+	writel(para->dram_mr1 & 0xffff, (dram->registers.mctl_phy.base + MCTL_PHY_DRAM_MR1));
+	writel(para->dram_mr2 & 0xffff, (dram->registers.mctl_phy.base + MCTL_PHY_DRAM_MR2));
+	writel(para->dram_mr3 & 0xffff, (dram->registers.mctl_phy.base + MCTL_PHY_DRAM_MR3));
 	writel((para->dram_odt_en >> 4) & 0x3, (dram->registers.mctl_phy.base + MCTL_PHY_LP3MR11));
 
 	/* Set dram timing DRAMTMG0 - DRAMTMG5 */
-	writel((twtp << 24) | (tfaw << 16) | (trasmax << 8) | (tras << 0),
+	writel((twtp << 24) | (t.tfaw << 16) | (trasmax << 8) | (t.tras << 0),
 		(dram->registers.mctl_phy.base + MCTL_PHY_DRAMTMG0));
-	writel((txp << 16) | (trtp << 8) | (trc << 0), (dram->registers.mctl_phy.base + MCTL_PHY_DRAMTMG1));
+	writel((t.txp << 16) | (t.trtp << 8) | (t.trc << 0), (dram->registers.mctl_phy.base + MCTL_PHY_DRAMTMG1));
 	writel((tcwl << 24) | (tcl << 16) | (trd2wr << 8) | (twr2rd << 0),
 		(dram->registers.mctl_phy.base + MCTL_PHY_DRAMTMG2));
 	writel((tmrw << 16) | (tmrd << 12) | (tmod << 0), (dram->registers.mctl_phy.base + MCTL_PHY_DRAMTMG3));
-	writel((trcd << 24) | (tccd << 16) | (trrd << 8) | (trp << 0),
+	writel((t.trcd << 24) | (t.tccd << 16) | (t.trrd << 8) | (t.trp << 0),
 		(dram->registers.mctl_phy.base + MCTL_PHY_DRAMTMG4));
 	writel((tcksrx << 24) | (tcksrx << 16) | (tckesr << 8) | (tcke << 0),
 		(dram->registers.mctl_phy.base + MCTL_PHY_DRAMTMG5));
 
 	/* Set dual rank timing */
 	clrsetbits_le32((dram->registers.mctl_phy.base + MCTL_PHY_DRAMTMG8), 0xf000ffff,
-		(para->dram_clk < 800) ? 0xf0006610 : 0xf0007610);
+		(clk <= 800) ? 0xf0006610 : 0xf0007610);
 
 	/* Set phy interface time PITMG0, PTR3, PTR4 */
 	writel((0x2 << 24) | (t_rdata_en << 16) | (1 << 8) | (wr_latency << 0),
@@ -540,8 +544,8 @@ static void mctl_set_timing_params(const sunxi_dram_t *dram, dram_para_t *para)
 	writel(((tdinit2 << 0) | (tdinit3 << 20)), (dram->registers.mctl_phy.base + MCTL_PHY_PTR4));
 
 	/* Set refresh timing and mode */
-	writel((trefi << 16) | (trfc << 0), (dram->registers.mctl_phy.base + MCTL_PHY_RFSHTMG));
-	writel((trefi << 15) & 0x0fff0000, (dram->registers.mctl_phy.base + MCTL_PHY_RFSHCTL1));
+	writel((t.trefi << 16) | (t.trfc << 0), (dram->registers.mctl_phy.base + MCTL_PHY_RFSHTMG));
+	writel((t.trefi << 15) & 0x0fff0000, (dram->registers.mctl_phy.base + MCTL_PHY_RFSHCTL1));
 }
 
 /**
@@ -657,6 +661,27 @@ static int ccu_set_pll_ddr_clk(const sunxi_dram_t *dram, int index, dram_para_t 
 }
 
 /**
+ * @brief Measure the oscillator with the CCU frequency counter.
+ *
+ * The PLL factors must match the crystal that is really fitted, so do not rely
+ * on what the rest of the image assumes: a 40 MHz board treated as a 24 MHz one
+ * would run the DRAM at 1.67 times the requested clock.
+ */
+static uint32_t mctl_detect_hosc_mhz(const sunxi_dram_t *dram)
+{
+	const uintptr_t reg = dram->registers.aon_ccu.base + HOSC_FREQ_DET;
+	uint32_t count;
+
+	clrbits_le32(reg, HOSC_FREQ_DET_HOSC_CLEAR_MASK);
+	setbits_le32(reg, HOSC_FREQ_DET_HOSC_ENABLE_DETECT);
+	while ((readl(reg) & HOSC_FREQ_DET_HOSC_FREQ_READY_CLEAR_MASK) == 0U) {
+	}
+	count = (readl(reg) & HOSC_FREQ_DET_HOSC_FREQ_DET_CLEAR_MASK) >> HOSC_FREQ_DET_HOSC_FREQ_DET_OFFSET;
+
+	return (count < (HOSC_24M_COUNTER + HOSC_40M_COUNTER) / 2) ? HOSC_FREQ_24M : HOSC_FREQ_40M;
+}
+
+/**
  * @brief Initializes the MCTL (Memory Controller) system by configuring the DRAM and MBUS clocks and resets.
  * 
  * This function initializes the Memory Controller by performing a sequence of hardware register writes 
@@ -684,8 +709,7 @@ static int ccu_set_pll_ddr_clk(const sunxi_dram_t *dram, int index, dram_para_t 
  * @note The function uses `udelay` to introduce delays, which might not be precise on all platforms. 
  *       Ensure that the delays are sufficient for your platform's clock configuration to take effect.
  * 
- * @note The `dram_tpr10` register in `para` is modified to configure the HOSC frequency based on 
- *       whether the system is using a 40 MHz or a different oscillator frequency.
+ * @note The measured HOSC frequency is stored in `dram_tpr10` bits 16-23 of `para`.
  * 
  * @note The `ccu_set_pll_ddr_clk` function is called to configure the PLL for DRAM based on the 
  *       passed parameters. It returns the actual DRAM frequency, which is stored in `para->dram_clk`.
@@ -728,17 +752,15 @@ static void mctl_sys_init(const sunxi_dram_t *dram, dram_para_t *para)
 	writel(reg_val, (dram->registers.ccu.base + DRAM_CLK_REG));
 	udelay(10);
 
-	/* Adjust HOSC frequency based on oscillator type */
-	if (sun300iw1_clk_get_hosc_rate() == HOSC_FREQ_40M) {
-		para->dram_tpr10 |= (0x28 << 16); // Set for 40MHz HOSC
-	} else {
-		para->dram_tpr10 |= (0x18 << 16); // Set for other frequencies
-	}
+	/* The PLL factors depend on the oscillator, tell ccu_set_pll_ddr_clk() in dram_tpr10[23:16] */
+	para->dram_tpr10 &= ~(0xffU << 16);
+	para->dram_tpr10 |= mctl_detect_hosc_mhz(dram) << 16;
 
 	/* Set PLL for DDR clock */
 	reg_val = ccu_set_pll_ddr_clk(dram, 0, para);
 	pr_debug("FREQ = %dMHz\n", reg_val);
 	para->dram_clk = reg_val / 2; // Store the actual DRAM clock frequency
+	udelay(100);
 
 	/* Disable all DRAM masters (if any) */
 	dram_disable_all_master(dram);
@@ -909,23 +931,17 @@ static unsigned int mctl_channel_init(const sunxi_dram_t *dram, unsigned int ch_
 	// MRCTRL0 nibble 3 undocumented
 	clrsetbits_le32((dram->registers.mctl_phy.base + MCTL_PHY_PGCR2), 0xf00, 0x300);
 
-	if (para->dram_odt_en)
+	if (para->dram_odt_en & 0x1)
 		val = 0;
 	else
 		val = (1 << 5);
 
-	// DX0GCR0
-	if (para->dram_clk > 672)
-		clrsetbits_le32((dram->registers.mctl_phy.base + MCTL_PHY_DXnGCR0(0)), 0xf63e, val);
-	else
-		clrsetbits_le32((dram->registers.mctl_phy.base + MCTL_PHY_DXnGCR0(0)), 0xf03e, val);
-
-	// DX1GCR0
-	if (para->dram_clk > 672) {
-		setbits_le32((dram->registers.mctl_phy.base + MCTL_PHY_DXnGCR0(0)), 0x400);
-		clrsetbits_le32((dram->registers.mctl_phy.base + MCTL_PHY_DXnGCR0(1)), 0xf63e, val);
-	} else {
-		clrsetbits_le32((dram->registers.mctl_phy.base + MCTL_PHY_DXnGCR0(1)), 0xf03e, val);
+	// DX0GCR0, DX1GCR0
+	for (int lane = 0; lane < 2; lane++) {
+		if (para->dram_clk > 672)
+			clrsetbits_le32((dram->registers.mctl_phy.base + MCTL_PHY_DXnGCR0(lane)), 0xf63e, val | 0x400);
+		else
+			clrsetbits_le32((dram->registers.mctl_phy.base + MCTL_PHY_DXnGCR0(lane)), 0xf03e, val);
 	}
 
 	// (dram->registers.mctl_phy.base+MCTL_PHY_ACIOCR0) undocumented
@@ -933,8 +949,7 @@ static unsigned int mctl_channel_init(const sunxi_dram_t *dram, unsigned int ch_
 
 	eye_delay_compensation(dram, para);
 
-	// set PLL SSCG
-	val = readl((dram->registers.mctl_phy.base + MCTL_PHY_PGCR2));
+	// DQS gating mode
 	if (dqs_gating_mode == 1) {
 		clrsetbits_le32((dram->registers.mctl_phy.base + MCTL_PHY_PGCR2), 0xc0, 0);
 		clrbits_le32((dram->registers.mctl_phy.base + MCTL_PHY_DQSGMR), 0x107);
@@ -942,7 +957,7 @@ static unsigned int mctl_channel_init(const sunxi_dram_t *dram, unsigned int ch_
 		clrsetbits_le32((dram->registers.mctl_phy.base + MCTL_PHY_PGCR2), 0xc0, 0x80);
 
 		clrsetbits_le32((dram->registers.mctl_phy.base + MCTL_PHY_DQSGMR), 0x107,
-			(((para->dram_tpr13 >> 16) & 0x1f) - 2) | 0x100);
+			(((readl(dram->registers.mctl_phy.base + MCTL_PHY_DRAMTMG2) >> 16) & 0x1f) - 2) | 0x100);
 		clrsetbits_le32((dram->registers.mctl_phy.base + MCTL_PHY_DXCCR), (1 << 31), (1 << 27));
 	} else {
 		clrbits_le32((dram->registers.mctl_phy.base + MCTL_PHY_PGCR2), 0x40);
@@ -960,7 +975,7 @@ static unsigned int mctl_channel_init(const sunxi_dram_t *dram, unsigned int ch_
 	clrsetbits_le32((dram->registers.mctl_phy.base + MCTL_PHY_DTCR), 0x0fffffff,
 		(para->dram_para2 & (1 << 12)) ? 0x03000001 /* 2 rank */ : 0x01003087 /* 1 rank */);
 
-	if (readl((dram->registers.r_prcm.base + 0x1c0U)) & (1 << 16)) {
+	if (dram_is_standby_resume(dram)) {
 		clrbits_le32((dram->registers.pmu_rtc.base + 0x38U), 0x2);
 		udelay(10);
 	}
@@ -971,8 +986,7 @@ static unsigned int mctl_channel_init(const sunxi_dram_t *dram, unsigned int ch_
 
 	// Initialise DRAM controller
 	if (dqs_gating_mode == 1) {
-		// writel(0x52, (dram->registers.mctl_phy.base+MCTL_PHY_PIR)); // prep PHY reset + PLL init
-		// + z-cal
+		writel(0x52, (dram->registers.mctl_phy.base + MCTL_PHY_PIR)); // prep PHY reset + PLL init + z-cal
 		writel(0x53, (dram->registers.mctl_phy.base + MCTL_PHY_PIR)); // Go
 
 		while ((readl((dram->registers.mctl_phy.base + MCTL_PHY_PGSR0)) & 0x1) == 0) {
@@ -985,7 +999,7 @@ static unsigned int mctl_channel_init(const sunxi_dram_t *dram, unsigned int ch_
 		else
 			writel(0x520, (dram->registers.mctl_phy.base + MCTL_PHY_PIR));
 	} else {
-		if ((readl((dram->registers.r_prcm.base + 0x1c0U)) & (1 << 16)) == 0) {
+		if (!dram_is_standby_resume(dram)) {
 			// prep DRAM init + PHY reset + d-cal + PLL init + z-cal
 			if (para->dram_type == SUNXI_DRAM_TYPE_DDR3)
 				writel(0x1f2, (dram->registers.mctl_phy.base + MCTL_PHY_PIR)); // + DRAM reset
@@ -1003,7 +1017,7 @@ static unsigned int mctl_channel_init(const sunxi_dram_t *dram, unsigned int ch_
 	while ((readl((dram->registers.mctl_phy.base + MCTL_PHY_PGSR0)) & 0x1) == 0) {
 	} // wait for IDONE
 
-	if (readl((dram->registers.r_prcm.base + 0x1c0U)) & (1 << 16)) {
+	if (dram_is_standby_resume(dram)) {
 		clrsetbits_le32((dram->registers.mctl_phy.base + MCTL_PHY_PGCR3), 0x06000000, 0x04000000);
 		udelay(10);
 
@@ -1298,6 +1312,76 @@ static void mctl_vrefzq_init(const sunxi_dram_t *dram, dram_para_t *para)
 }
 
 /**
+ * @brief Remap the address/command lines of the package.
+ *
+ * Only DDR3 and LPDDR2 need it; dram_tpr13 bit 18 selects the alternative
+ * DDR3 line order.
+ */
+static void mctl_phy_ac_remapping(const sunxi_dram_t *dram, const dram_para_t *para)
+{
+	static const uint8_t ac_map[2][22] = {
+		{ 14, 1, 7, 2, 6, 4, 13, 10, 8, 9, 11, 5, 3, 12 },
+		{ 19, 4, 18, 2, 6, 3, 5, 7, 12, 8, 13, 10, 9, 0, 0, 0, 22, 1, 11, 17, 21, 20 },
+	};
+	const uintptr_t com = dram->registers.mctl_com.base;
+	const uint8_t *map = ac_map[(para->dram_tpr13 >> 18) & 0x1];
+	uint32_t remap0;
+
+	if (para->dram_type == SUNXI_DRAM_TYPE_DDR3) {
+		remap0 = (map[0] << 5) | (map[1] << 10) | (map[2] << 15) | (map[3] << 20) | (map[4] << 25);
+		writel(remap0, com + MCTL_COM_REMAP0);
+		writel(map[5] | (map[6] << 5) | (map[7] << 10) | (map[8] << 15) | (map[9] << 20) | (map[10] << 25),
+			com + MCTL_COM_REMAP1);
+		writel(map[11] | (map[12] << 5) | (map[13] << 10) | (map[14] << 15) | (map[15] << 20),
+			com + MCTL_COM_REMAP2);
+		writel(map[16] | (map[17] << 5) | (map[18] << 10) | (map[19] << 15) | (map[20] << 20) | (map[21] << 25),
+			com + MCTL_COM_REMAP3);
+		writel(remap0 | 0x1, com + MCTL_COM_REMAP0); // enable
+	} else if (para->dram_type == SUNXI_DRAM_TYPE_LPDDR2) {
+		writel(0x1222a0e0, com + MCTL_COM_REMAP0);
+		writel(0x00450cc1, com + MCTL_COM_REMAP1);
+		writel(0, com + MCTL_COM_REMAP2);
+		writel(0, com + MCTL_COM_REMAP3);
+		writel(0x1222a0e1, com + MCTL_COM_REMAP0); // enable
+	}
+}
+
+/**
+ * @brief Set up the arbitration priority and bandwidth limits of the masters.
+ */
+static void mctl_set_master_priority(const sunxi_dram_t *dram, const dram_para_t *para)
+{
+	const uintptr_t com = dram->registers.mctl_com.base;
+	const uintptr_t phy = dram->registers.mctl_phy.base;
+	static const struct {
+		uint16_t offset;
+		uint32_t value;
+	} master[] = {
+		{ 0x200, 0x00010000 },
+		{ 0x210, 0x01000009 },
+		{ 0x214, 0x00500064 },
+		{ 0x230, 0x0200000d },
+		{ 0x234, 0x00600100 },
+		{ 0x240, 0x01000009 },
+		{ 0x244, 0x00500064 },
+		{ 0x260, 0x00640209 },
+		{ 0x264, 0x00200040 },
+		{ 0x290, 0x01000009 },
+		{ 0x294, 0x00400080 },
+		{ 0x470, 0x00000000 },
+		{ 0x474, 0x00000000 },
+	};
+
+	clrsetbits_le32(com + MCTL_COM_TMR, 0xfff, (para->dram_clk / 2) - 1);
+	for (size_t i = 0; i < ARRAY_SIZE(master); i++)
+		writel(master[i].value, com + master[i].offset);
+
+	writel(0x0f802f05, phy + MCTL_PHY_SCHED);
+	writel(0x0f0000ff, phy + MCTL_PHY_PERFHPR1);
+	writel(0x3f00005f, phy + MCTL_PHY_PERFLPR1);
+}
+
+/**
  * @brief Initializes the memory controller.
  * 
  * This function performs a three-stage initialization of the memory controller:
@@ -1327,6 +1411,8 @@ static int mctl_core_init(const sunxi_dram_t *dram, dram_para_t *para)
 	mctl_vrefzq_init(dram, para);
 
 	mctl_com_init(dram, para);
+
+	mctl_phy_ac_remapping(dram, para);
 
 	mctl_set_timing_params(dram, para);
 
@@ -1361,14 +1447,43 @@ static int mctl_core_init(const sunxi_dram_t *dram, dram_para_t *para)
  * @note The function uses the CPU-visible DRAM base supplied by the device
  *       tree to configure and test the DRAM controller.
  */
+/** @brief Fill the 64 words of the pattern that the size scan looks for. */
+static void dram_scan_fill(uintptr_t addr)
+{
+	for (uint32_t i = 0; i < 64; i++)
+		writel((i % 2) ? (addr + 4 * i) : ~(addr + 4 * i), addr + 4 * i);
+	data_sync_barrier();
+}
+
+/** @brief Check whether @p addr mirrors the pattern written at @p pattern_addr. */
+static bool dram_scan_is_alias(uintptr_t addr, uintptr_t pattern_addr)
+{
+	for (uint32_t i = 0; i < 64; i++) {
+		const uint32_t expected = (i % 2) ? (pattern_addr + 4 * i) : ~(pattern_addr + 4 * i);
+
+		if (readl(addr + 4 * i) != expected)
+			return false;
+	}
+	return true;
+}
+
+/** @brief Change the geometry of a rank and wait until the controller took it. */
+static void dram_scan_set_mode(uintptr_t reg, uint32_t clear, uint32_t set)
+{
+	const uint32_t val = (readl(reg) & ~clear) | set;
+
+	writel(val, reg);
+	while (readl(reg) != val) {
+	}
+}
+
 static int auto_scan_dram_size(const sunxi_dram_t *dram, dram_para_t *para)
 {
-	uint32_t i = 0, j = 0, current_rank = 0;
-	uint32_t rank_count = 1, addr_line = 0;
-	uint32_t reg_val = 0, ret = 0, cnt = 0;
-	volatile uint32_t mc_work_mode;
-	uint32_t base = (uint32_t)dram->memory_base;
-	uint32_t rank1_addr = base;
+	const uintptr_t mode0 = dram->registers.mctl_com.base + MCTL_COM_WORK_MODE0;
+	const uintptr_t mode1 = dram->registers.mctl_com.base + MCTL_COM_WORK_MODE1;
+	const uintptr_t base = dram->memory_base;
+	uint32_t rank_count = 1;
+	uint32_t rank, i;
 
 	// init core
 	if (mctl_core_init(dram, para) == 0) {
@@ -1377,130 +1492,57 @@ static int auto_scan_dram_size(const sunxi_dram_t *dram, dram_para_t *para)
 	}
 
 	// Set rank_count to 2
-	if ((((para->dram_para2 >> 12) & 0xf) == 0x1))
+	if (((para->dram_para2 >> 12) & 0xf) == 0x1)
 		rank_count = 2;
 
-	for (current_rank = 0; current_rank < rank_count; current_rank++) {
-		mc_work_mode = ((dram->registers.mctl_com.base + MCTL_COM_WORK_MODE0) + 4 * current_rank);
+	for (rank = 0; rank < rank_count; rank++) {
+		const uintptr_t mode = mode0 + 4 * rank;
+		const uint32_t shift = 16 * rank;
+		/* where rank 1 shows up depends on the geometry that rank 0 is set to at each step */
+		const uintptr_t row_base = base + (rank ? 0x08000000U : 0U);
+		const uintptr_t bank_base = base + (rank ? 0x00800000U : 0U);
+		const uintptr_t page_base = base + (rank ? 0x04000000U : 0U);
 
-		/* Set 16 Row 4Bank 512BPage for Rank 1 */
-		if (current_rank == 1) {
-			clrsetbits_le32((dram->registers.mctl_com.base + MCTL_COM_WORK_MODE0), 0xf0c, 0x6f0);
-			clrsetbits_le32((dram->registers.mctl_com.base + MCTL_COM_WORK_MODE1), 0xf0c, 0x6f0);
-			/* update Rank 1 addr */
-			rank1_addr = base + (0x1 << 27);
+		if (rank == 1) {
+			dram_scan_set_mode(mode0, 0xffc, 0x6f0);
+			dram_scan_set_mode(mode1, 0xffc, 0x6f1);
 		}
 
 		/* write test pattern */
-		for (i = 0; i < 64; i++) {
-			writel((i % 2) ? (base + 4 * i) : (~(base + 4 * i)), base + 4 * i);
-		}
-		/* flush cache */
-		data_sync_barrier();
+		dram_scan_fill(row_base);
 
 		/* set row mode */
-		clrsetbits_le32(mc_work_mode, 0xf0c, 0x6f0);
-		udelay(2);
-
-		for (i = 11; i < 17; i++) {
-			ret = base + (1 << (i + 2 + 9)); /* row-bank-column */
-			cnt = 0;
-			for (j = 0; j < 64; j++) {
-				reg_val = (j % 2) ? (rank1_addr + 4 * j) : (~(rank1_addr + 4 * j));
-				if (reg_val == readl(ret + j * 4)) {
-					cnt++;
-				} else
-					break;
-			}
-			if (cnt == 64) {
+		dram_scan_set_mode(mode, 0xf0c, 0x6f0);
+		for (i = 11; i < 16; i++) {
+			if (dram_scan_is_alias(row_base + (1U << (i + 2 + 9)), row_base)) /* row-bank-column */
 				break;
-			}
 		}
-		if (i >= 16)
-			i = 16;
-		addr_line += i;
+		pr_debug("rank %u row = %u\n", rank, i);
+		para->dram_para1 &= ~(0xffU << (shift + 4));
+		para->dram_para1 |= i << (shift + 4);
 
-		pr_debug("rank %lu row = %lu \n", current_rank, i);
+		/* set bank mode */
+		if (rank == 1)
+			dram_scan_set_mode(mode0, 0xffc, 0x6a4);
+		dram_scan_set_mode(mode, 0xffc, 0x6a4);
+		i = dram_scan_is_alias(bank_base + (1U << 11), row_base) ? 0 : 1;
+		pr_debug("rank %u bank = %u\n", rank, 4 + i * 4);
+		para->dram_para1 &= ~(0xfU << (shift + 12));
+		para->dram_para1 |= i << (shift + 12);
 
-		/* Store rows in para 1 */
-		para->dram_para1 &= ~(0xffU << (16 * current_rank + 4));
-		para->dram_para1 |= (i << (16 * current_rank + 4));
-
-		/* Set bank mode for current rank */
-		if (current_rank == 1) { /* Set bank mode for rank0 */
-			clrsetbits_le32((dram->registers.mctl_com.base + MCTL_COM_WORK_MODE0), 0xffc, 0x6a4);
-		}
-
-		/* Set bank mode for current rank */
-		clrsetbits_le32(mc_work_mode, 0xffc, 0x6a4);
-		udelay(1);
-
-		for (i = 0; i < 1; i++) {
-			ret = base + (0x1U << (i + 2 + 9));
-			cnt = 0;
-			for (j = 0; j < 64; j++) {
-				reg_val = (j % 2) ? (rank1_addr + 4 * j) : (~(rank1_addr + 4 * j));
-				if (reg_val == readl(ret + j * 4)) {
-					cnt++;
-				} else
-					break;
-			}
-			if (cnt == 64) {
-				break;
-			}
-		}
-
-		addr_line += i + 2;
-		pr_debug("rank %lu bank = %lu \n", current_rank, (4 + i * 4));
-
-		/* Store bank in para 1 */
-		para->dram_para1 &= ~(0xfU << (16 * current_rank + 12));
-		para->dram_para1 |= (i << (16 * current_rank + 12));
-
-		/* Set page mode for rank0 */
-		if (current_rank == 1) {
-			clrsetbits_le32(mc_work_mode, 0xffc, 0xaa0);
-		}
-
-		/* Set page mode for current rank */
-		clrsetbits_le32(mc_work_mode, 0xffc, 0xaa0);
-		udelay(2);
-
+		/* set page mode */
+		if (rank == 1)
+			dram_scan_set_mode(mode0, 0xffc, 0xaa0);
+		dram_scan_set_mode(mode, 0xffc, 0xaa0);
 		/* Scan per address line, until address wraps (i.e. see shadow) */
-		for (i = 9; i <= 13; i++) {
-			ret = base + (0x1U << i); // column base + (9~13)
-			cnt = 0;
-			for (j = 0; j < 64; j++) {
-				reg_val = (j % 2) ? (base + 4 * j) : (~(base + 4 * j));
-				if (reg_val == readl(ret + j * 4)) {
-					cnt++;
-				} else {
-					break;
-				}
-			}
-			if (cnt == 64) {
+		for (i = 9; i < 13; i++) {
+			if (dram_scan_is_alias(page_base + (1U << i), row_base))
 				break;
-			}
 		}
-
-		if (i >= 13) {
-			i = 13;
-		}
-
-		/* add page size */
-		addr_line += i;
-
-		if (i == 9) {
-			i = 0;
-		} else {
-			i = (0x1U << (i - 10));
-		}
-
-		pr_debug("rank %lu page size = %lu KB \n", current_rank, i);
-
-		/* Store page in para 1 */
-		para->dram_para1 &= ~(0xfU << (16 * current_rank));
-		para->dram_para1 |= (i << (16 * current_rank));
+		i = (i == 9) ? 0 : (1U << (i - 10));
+		pr_debug("rank %u page size = %u KB\n", rank, i);
+		para->dram_para1 &= ~(0xfU << shift);
+		para->dram_para1 |= i << shift;
 	}
 
 	/* check dual rank config */
@@ -1613,7 +1655,7 @@ static int auto_scan_dram_config(const sunxi_dram_t *dram, dram_para_t *para)
 	}
 
 	if ((para->dram_tpr13 & BIT(15)) == 0)
-		para->dram_tpr13 |= BIT(14) | BIT(13) | BIT(1) | BIT(0);
+		para->dram_tpr13 |= BIT(14) | BIT(13) | BIT(0);
 
 	return 1;
 }
@@ -1658,7 +1700,7 @@ static int init_DRAM(sunxi_dram_t *dram, int type, dram_para_t *para)
 {
 	uint32_t rc, mem_size_mb;
 
-	pr_debug("BOOT DRIVE INFO: %s\n", "V0.1");
+	pr_debug("BOOT DRIVE INFO: %s\n", "V1.05");
 	pr_debug("= %d MHz\n", para->dram_clk);
 	pr_debug("Type = %d (2:DDR2,3:DDR3)\n", para->dram_type);
 	if ((para->dram_odt_en & 0x1) == 0)
@@ -1666,14 +1708,25 @@ static int init_DRAM(sunxi_dram_t *dram, int type, dram_para_t *para)
 	else
 		pr_debug("ZQ value: 0x%x\n", para->dram_zq);
 
-	/* Test ZQ status */
-	if (para->dram_tpr13 & (1 << 16)) {
+	/*
+	 * The vendor driver only sets up ZQ when this PRCM word reads 2; what the
+	 * word encodes is not documented (it reads 0x99 on the Avaota F1).
+	 */
+	if (readl(dram->registers.r_prcm.base + 0x40U) != 2U) {
+		writel(0, (dram->registers.pmu_rtc.base + 0x38U));
+		udelay(1);
+		writel(0, (dram->registers.pmu_rtc.base + 0x3cU));
+		udelay(1);
+	} else if (para->dram_tpr13 & (1 << 16)) {
 		pr_debug("only have internal ZQ\n");
 		setbits_le32((dram->registers.sysctrl.base + 0x160U), (1 << 8));
 		writel(0, (dram->registers.sysctrl.base + 0x168U));
 		udelay(10);
 	} else {
-		writel(0x0, (dram->registers.pmu_rtc.base + 0x3cU));
+		writel(0, (dram->registers.pmu_rtc.base + 0x38U));
+		udelay(1);
+		writel(0, (dram->registers.pmu_rtc.base + 0x3cU));
+		udelay(1);
 		clrbits_le32((dram->registers.sysctrl.base + 0x160U), 0x3);
 		udelay(10);
 		clrsetbits_le32((dram->registers.sysctrl.base + 0x160U), (BIT(8) | BIT(2)), BIT(1));
@@ -1732,12 +1785,10 @@ static int init_DRAM(sunxi_dram_t *dram, int type, dram_para_t *para)
 	}
 
 	/* Set HDR/DDR dynamic */
-	if (para->dram_tpr13 & (1 << 9)) {
+	if ((para->dram_tpr13 & (1 << 9)) || para->dram_type == SUNXI_DRAM_TYPE_LPDDR2)
 		clrsetbits_le32((dram->registers.mctl_phy.base + MCTL_PHY_PGCR0), 0xf000, 0x5000);
-	} else {
-		if (para->dram_type != SUNXI_DRAM_TYPE_LPDDR2)
-			clrbits_le32((dram->registers.mctl_phy.base + MCTL_PHY_PGCR0), 0xf000);
-	}
+	else
+		clrbits_le32((dram->registers.mctl_phy.base + MCTL_PHY_PGCR0), 0xf000);
 
 	/* Disable ZQ calibration */
 	setbits_le32((dram->registers.mctl_phy.base + MCTL_PHY_ZQCR), (1 << 31));
@@ -1748,19 +1799,21 @@ static int init_DRAM(sunxi_dram_t *dram, int type, dram_para_t *para)
 			(dram->registers.mctl_phy.base + MCTL_PHY_VTFCR));
 
 	/* Set PAD Hold */
-	if (para->dram_tpr13 & (1 << 16))
+	if (para->dram_tpr13 & (1 << 26))
 		clrbits_le32((dram->registers.mctl_phy.base + MCTL_PHY_PGCR2), (1 << 13));
 	else
 		setbits_le32((dram->registers.mctl_phy.base + MCTL_PHY_PGCR2), (1 << 13));
 
 	/* Set LPDDR3 ODT delay */
 	if (para->dram_type == SUNXI_DRAM_TYPE_LPDDR3)
-		clrsetbits_le32((dram->registers.mctl_phy.base + MCTL_PHY_ODTCFG), 0xf0000, 0x1000);
+		clrsetbits_le32((dram->registers.mctl_phy.base + MCTL_PHY_ODTCFG), 0xf0000, 0x10000);
+
+	if ((para->dram_tpr13 & (1 << 27)) == 0)
+		mctl_set_master_priority(dram, para);
 
 	dram_enable_all_master(dram);
-	if (para->dram_tpr13 & (1 << 28)) {
-		if ((readl((dram->registers.r_prcm.base + 0x1c0U)) & (1 << 16)) ||
-			dramc_simple_wr_test(dram, mem_size_mb, 4096))
+	if ((para->dram_tpr13 & (1 << 28)) && !dram_is_standby_resume(dram)) {
+		if (dramc_simple_wr_test(dram, mem_size_mb, 4096))
 			return 0;
 	}
 
