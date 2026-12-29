@@ -22,3 +22,6 @@ endif
 ifeq ($(CONFIG_ARCH_CPU_C906),y)
 include $(srctree)/arch/riscv/cpu/c906/Makefile
 endif
+ifeq ($(CONFIG_ARCH_CPU_A27L2),y)
+include $(srctree)/arch/riscv/cpu/a27l2/Makefile
+endif
