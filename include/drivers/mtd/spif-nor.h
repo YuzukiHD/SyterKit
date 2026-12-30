@@ -37,6 +37,12 @@ typedef struct {
 	 * The bits are non-volatile, so this changes the flash permanently. Set it before the call.
 	 */
 	uint8_t clear_block_protect;
+	/**
+	 * Non-zero: the sampling training never erases or programs. It takes the data already at
+	 * @p params_offset (offset 0 for none), read at low speed, as the reference. That data must
+	 * not be blank; otherwise the flash is left at the low speed. Set it before the detect call.
+	 */
+	uint8_t read_only_training;
 } spif_nor_t;
 
 /**

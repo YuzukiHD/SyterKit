@@ -22,10 +22,18 @@
 #include <drivers/mtd/spi-nor.h>
 #include <dt-bindings/soc/sun300iw1.h>
 #include <drivers/spi/spi.h>
+#ifdef CONFIG_DRIVER_SPIF
+#include <drivers/mtd/spif-nor.h>
+#include <drivers/spif/spif.h>
+#endif
 #include <dt-compatible/dma-dt.h>
 #include <dt-compatible/mmc-dt.h>
 #include <dt-compatible/spi-nor-dt.h>
 #include <dt-compatible/spi-dt.h>
+#ifdef CONFIG_DRIVER_SPIF
+#include <dt-compatible/spif-dt.h>
+#include <dt-compatible/spif-nor-dt.h>
+#endif
 
 #include <common.h>
 
@@ -222,12 +230,69 @@ const msh_command_entry commands[] = {
 	msh_command_end,
 };
 
+#define NOR_TEST_ADDR 0x81000000U
+#define NOR_TEST_SIZE (4U * 1024U * 1024U)
+
+/* Read the start of the SPI NOR into DRAM and report the speed. */
+#ifdef CONFIG_DRIVER_SPIF
+static int nor_speedtest(void)
+{
+	static sunxi_spif_t spif;
+	static spif_nor_t nor;
+
+	if (sunxi_spif_dt_read_alias(&spif, "spif0") != DRIVER_OK ||
+		spif_nor_dt_read_alias(&nor, "spif-nor0", &spif) != DRIVER_OK) {
+		pr_err("SPIF: invalid devicetree configuration\n");
+		return -1;
+	}
+	/* the flash holds the boot code, never write it just to tune the sampling point */
+	nor.read_only_training = 1U;
+	if (sunxi_spif_init(&spif) != 0 || spif_nor_detect(&nor) != 0) {
+		pr_err("SPIF NOR: init failed\n");
+		return -1;
+	}
+
+	uint32_t start = time_us();
+	uint32_t done = spif_nor_read(&nor, (uint8_t *)NOR_TEST_ADDR, 0U, NOR_TEST_SIZE);
+	uint32_t delta = time_us() - start;
+
+	if (done != NOR_TEST_SIZE || delta == 0U) {
+		pr_err("SPIF NOR: read failed\n");
+		return -1;
+	}
+	pr_info("SPIF NOR: read %uKB in %uus, %uKB/s\n", done / 1024U, delta,
+		(uint32_t)((uint64_t)done * 1000000U / 1024U / delta));
+	return 0;
+}
+#else
+static int nor_speedtest(void)
+{
+	static sunxi_dma_t dma;
+	static spi_nor_t nor;
+	static sunxi_spi_t spi;
+
+	if (sunxi_dma_dt_read_alias(&dma, "dma0") != DRIVER_OK ||
+		sunxi_spi_dt_read_alias(&spi, "spi0", &dma) != DRIVER_OK ||
+		spi_nor_dt_read_alias(&nor, "spi-nor0", &spi) != DRIVER_OK) {
+		pr_err("SPI: invalid devicetree configuration\n");
+		return -1;
+	}
+
+	sunxi_spi_init(&spi);
+	spi_nor_detect(&nor);
+
+	uint32_t start = time_us();
+	spi_nor_read(&nor, (void *)NOR_TEST_ADDR, 0x0, NOR_TEST_SIZE);
+	uint32_t delta = time_us() - start;
+
+	pr_info("SPI NOR: read %uKB in %uus, %uKB/s\n", NOR_TEST_SIZE / 1024U, delta,
+		(uint32_t)((uint64_t)NOR_TEST_SIZE * 1000000U / 1024U / delta));
+	return 0;
+}
+#endif
+
 int main(void)
 {
-	sunxi_dma_t dma;
-	spi_nor_t nor;
-	sunxi_spi_t spi;
-
 	sunxi_clk_preinit();
 
 	if (sunxi_serial_init_stdout() != 0)
@@ -238,13 +303,6 @@ int main(void)
 		pr_err("SMHC: invalid devicetree configuration\n");
 		return -1;
 	}
-	if (sunxi_dma_dt_read_alias(&dma, "dma0") != DRIVER_OK ||
-		sunxi_spi_dt_read_alias(&spi, "spi0", &dma) != DRIVER_OK ||
-		spi_nor_dt_read_alias(&nor, "spi-nor0", &spi) != DRIVER_OK) {
-		pr_err("SPI: invalid devicetree configuration\n");
-		return -1;
-	}
-
 	pr_info("Hello World!\n");
 
 	sunxi_clk_init();
@@ -262,18 +320,7 @@ int main(void)
 		return -1;
 	}
 
-	sunxi_spi_init(&spi);
-
-	spi_nor_detect(&nor);
-
-	memset((void *)0x81000000, 0x0, 0x1000);
-
-	uint32_t time = time_ms();
-	spi_nor_read(&nor, (void *)0x81000000, 0x0, 1024 * 1024 * 4);
-	uint32_t time_end = time_ms();
-
-	pr_debug("SPI: speedtest %uKB in %ums at %uKB/S\n", 1024 * 1024 * 4 / 1024, (time_end - time),
-		1024 * 1024 * 4 / (time_end - time));
+	nor_speedtest();
 
 	syterkit_shell_attach(commands);
 

@@ -1740,6 +1740,86 @@ out:
 
 #endif /* CONFIG_DRIVER_MTD_SPIF_NOR_SAVE_PARAMS */
 
+/* bit changes between neighbouring bytes a reference needs to tell a good sample point from a bad one */
+#define SPIF_NOR_REFERENCE_MIN_EDGES (SPIF_NOR_TRAINING_PAGE_SIZE / 8U)
+
+/**
+ * @brief Sampling training that leaves the flash as it is.
+ * @details The reference is the page already in the flash, read with one data line at the safe
+ *          frequency. Every mode and delay reads the same page at the target frequency and the
+ *          middle of the longest passing run is used. Falls back to the safe 1-1-1 read.
+ */
+static int spif_nor_train_read_only(spif_nor_t *nor)
+{
+	spi_nor_info_t *info = &nor->info;
+	const uint32_t safe_frequency = spif_nor_training_frequency(nor);
+	const bool dtr = spi_nor_protocol_is_dtr(info->read_proto);
+	uint32_t best_mode = 0U, best_delay = 0U, best_length = 0U;
+	uint32_t edges = 0U;
+	uint8_t *reference = malloc(SPIF_NOR_TRAINING_PAGE_SIZE);
+	uint8_t *result = malloc(SPIF_NOR_TRAINING_PAGE_SIZE);
+
+	if (reference == NULL || result == NULL ||
+		spif_nor_set_controller_config(nor,
+			SPIF_CFG_SPEED_HZ | SPIF_CFG_RX_DTR | SPIF_CFG_TX_DTR | SPIF_CFG_SAMPLE_MODE |
+				SPIF_CFG_SAMPLE_DELAY,
+			safe_frequency, false, false, SUNXI_SPIF_SAMPLE_DEFAULT, SUNXI_SPIF_SAMPLE_DEFAULT) != 0 ||
+		spif_nor_read_single(nor, nor->params_offset, reference, SPIF_NOR_TRAINING_PAGE_SIZE) != 0)
+		goto done;
+
+	for (uint32_t i = 1U; i < SPIF_NOR_TRAINING_PAGE_SIZE; ++i)
+		if (reference[i] != reference[i - 1U])
+			++edges;
+	if (edges < SPIF_NOR_REFERENCE_MIN_EDGES) {
+		pr_warn("flash data at 0x%x is too uniform to train against\n", nor->params_offset);
+		goto done;
+	}
+
+	if (spif_nor_set_controller_config(nor, SPIF_CFG_SPEED_HZ | SPIF_CFG_RX_DTR | SPIF_CFG_TX_DTR,
+		    nor->max_frequency, dtr, false, 0U, 0U) != 0)
+		goto done;
+
+	for (uint32_t mode = 0U; mode < SPIF_NOR_TRAINING_MODES; ++mode) {
+		uint32_t run_length = 0U;
+
+		for (uint32_t delay = 0U; delay < SPIF_NOR_TRAINING_DELAYS; ++delay) {
+			if (spif_nor_set_controller_config(
+				    nor, SPIF_CFG_SAMPLE_MODE | SPIF_CFG_SAMPLE_DELAY, 0U, false, false, mode, delay) != 0)
+				goto done;
+			memset(result, 0, SPIF_NOR_TRAINING_PAGE_SIZE);
+			if (spif_nor_read_operation(nor, info->read_proto, info->opcode_read, info->read_dummy,
+				    nor->params_offset, result, SPIF_NOR_TRAINING_PAGE_SIZE) != 0 ||
+				memcmp(reference, result, SPIF_NOR_TRAINING_PAGE_SIZE) != 0) {
+				run_length = 0U;
+				continue;
+			}
+			if (++run_length > best_length) {
+				best_length = run_length;
+				best_mode = mode;
+				best_delay = delay - run_length / 2U;
+			}
+		}
+	}
+
+done:
+	free(result);
+	free(reference);
+
+	if (best_length != 0U) {
+		if (spif_nor_apply_training_config(nor, nor->max_frequency, dtr, best_mode, best_delay) != 0)
+			return DRIVER_ERROR_INVALID;
+		pr_info("sample training mode=%u delay=%u window=%u (read only)\n", best_mode, best_delay, best_length);
+		return DRIVER_OK;
+	}
+
+	info->read_proto = SNOR_PROTO_1_1_1;
+	info->read_dummy = 0U;
+	info->opcode_read = info->address_length == 4U ? NOR_OPCODE_READ_4B : NOR_OPCODE_READ;
+	pr_warn("sample training failed, using %uHz 1-1-1 default timing\n", safe_frequency);
+	return spif_nor_apply_training_config(
+		nor, safe_frequency, false, SUNXI_SPIF_SAMPLE_DEFAULT, SUNXI_SPIF_SAMPLE_DEFAULT);
+}
+
 /**
  * @brief Train the SPI controller sampling timing for reliable reads.
  * @details Backs up the training area, programs a test pattern, sweeps sample modes and
@@ -1943,7 +2023,7 @@ int spif_nor_detect(spif_nor_t *nor)
 	}
 	if (nor->clear_block_protect != 0U && spif_nor_clear_block_protect(nor) != DRIVER_OK)
 		pr_warn("could not clear the block protect bits\n");
-	if (spif_nor_train_sampling(nor) != DRIVER_OK)
+	if ((nor->read_only_training != 0U ? spif_nor_train_read_only(nor) : spif_nor_train_sampling(nor)) != DRIVER_OK)
 		return -1;
 
 	pr_info("detect spi nor id=0x%06x capacity=%dMB\n", info->id, info->capacity / 1024 / 1024);
