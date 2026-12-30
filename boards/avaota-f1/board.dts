@@ -25,6 +25,8 @@
 		pwm0 = &pwm0;
 		spi0 = &spi0;
 		spi-nor0 = &spi_nor0;
+		spif0 = &spif0;
+		spif-nor0 = &spif_nor0;
 	};
 
 	chosen {
@@ -111,6 +113,17 @@
 				<SUNXI_GPIO_PORT_C 11 3>,
 				<SUNXI_GPIO_PORT_C 6 3>,
 				<SUNXI_GPIO_PORT_C 7 3>;
+		};
+
+		/* the pads of spi0, function 2 */
+		spif_pins: spif-pins {
+			allwinner,pins =
+				<SUNXI_GPIO_PORT_C 10 2>,
+				<SUNXI_GPIO_PORT_C 9 2>,
+				<SUNXI_GPIO_PORT_C 8 2>,
+				<SUNXI_GPIO_PORT_C 11 2>,
+				<SUNXI_GPIO_PORT_C 6 2>,
+				<SUNXI_GPIO_PORT_C 7 2>;
 		};
 
 		i2c0_pins: i2c0-pins {
@@ -265,6 +278,34 @@
 			status = "okay";
 
 			spi_nor0: flash@0 {
+				compatible = "jedec,spi-nor";
+				reg = <0>;
+				spi-max-frequency = <100000000>;
+			};
+		};
+
+		/* shares the pads and the flash with spi0, an application uses one of the two */
+		spif0: spif@44f00000 {
+			compatible = "allwinner,sunxi-spif";
+			#address-cells = <1>;
+			#size-cells = <0>;
+			allwinner,spif-id = <0>;
+			reg = <SUNXI_SPIF_BASE 0x1000>;
+			clock-frequency = <100000000>;
+			/* PERI 384 MHz, N at bit 16 */
+			allwinner,module-clock = <(SUNXI_CCU_APP_BASE + 0x20) 2 16 384000000 1>;
+			allwinner,clock-layout = <1>;
+			allwinner,clock-gate = <(SUNXI_CCU_APP_BASE + 0x84) 5>;
+			allwinner,reset = <(SUNXI_CCU_APP_BASE + 0x94) 5>;
+			spif-rx-bus-width = <4>;
+			spif-tx-bus-width = <4>;
+			dtr-enable = <1>;
+			io-mode-enable = <1>;
+			pinctrl-names = "default";
+			pinctrl-0 = <&spif_pins>;
+			status = "okay";
+
+			spif_nor0: flash@0 {
 				compatible = "jedec,spi-nor";
 				reg = <0>;
 				spi-max-frequency = <100000000>;
