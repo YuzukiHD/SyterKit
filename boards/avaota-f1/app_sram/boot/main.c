@@ -30,6 +30,7 @@
 #include <drivers/i2c/i2c.h>
 #include <drivers/clk/clk.h>
 #include <drivers/clk/sun300iw1/clk.h>
+#include <drivers/clk/sun300iw1/reg.h>
 #include <drivers/mmc/sdcard.h>
 #include <drivers/sid/sid.h>
 #include <drivers/spi/spi.h>
@@ -367,19 +368,14 @@ static int update_dtb_for_linux(uint32_t dram_size)
 	int chosen_node = fdt_find_or_add_subnode(image.of_dest, 0, "chosen");
 
 	len = 0;
-	/* Get the existing bootargs string (if any) and append our cmdline */
+	/* Replace any stale DTB bootargs with the board command line */
 	char *old_bootargs = (void *)fdt_getprop(image.of_dest, chosen_node, "bootargs", &len);
 	static char bootargs_buf[512];
 	size_t pos = 0;
 	const char *src;
 
-	if (old_bootargs && old_bootargs[0]) {
-		src = skip_spaces(old_bootargs);
-		while (*src && pos < sizeof(bootargs_buf) - 1)
-			bootargs_buf[pos++] = *src++;
-		if (pos && pos < sizeof(bootargs_buf) - 1)
-			bootargs_buf[pos++] = ' ';
-	}
+	(void)old_bootargs;
+	(void)skip_spaces;
 	src = CONFIG_CMDLINE;
 	while (*src && pos < sizeof(bootargs_buf) - 1)
 		bootargs_buf[pos++] = *src++;
@@ -416,6 +412,39 @@ _add_dts_size:
 
 _error:
 	return -1;
+}
+
+/* Allow S-mode (Linux) to use the Andes CCTL cache maintenance CSRs. */
+static void enable_supervisor_cctl(void)
+{
+	uint32_t mcache = 0, mmsc = 0;
+
+	__asm__ volatile("csrr %0, 0x7ca" : "=r"(mcache));
+	__asm__ volatile("csrr %0, 0xfc2" : "=r"(mmsc));
+	pr_info("A27L2: mcache_ctl=0x%08x mmsc_cfg=0x%08x\n", mcache, mmsc);
+	mcache |= (1U << 8); /* MCACHE_CTL_CCTL_SUEN */
+	__asm__ volatile("csrw 0x7ca, %0" : : "r"(mcache));
+	__asm__ volatile("csrr %0, 0x7ca" : "=r"(mcache));
+	pr_info("A27L2: mcache_ctl after CCTL_SUEN=0x%08x\n", mcache);
+}
+
+/* Match the OpenSBI sunxi_uart baud calculation: switch APB_SPEC back to HOSC
+ * and reprogram the UART divider for the HOSC frequency OpenSBI expects. */
+static void handoff_uart_to_opensbi(void)
+{
+	uint32_t st = readl(SUNXI_CCU_AON_BASE + PLL_FUNC_CFG_REG);
+	uint32_t hosc = (st & PLL_FUNC_CFG_REG_DCXO_ST_CLEAR_MASK) ?
+			24000000U : 40000000U;
+	uint32_t reg = readl(SUNXI_CCU_AON_BASE + APB_SPEC_CLK_REG);
+
+	pr_info("A27L2: pll_func_cfg=0x%08x hosc=%u\n", st, hosc);
+	reg &= ~(APB_SPEC_CLK_REG_APB_SPEC_SEL_CLEAR_MASK |
+		 APB_SPEC_CLK_REG_APB_SPEC_CLK_DIV_CLEAR_MASK);
+	writel(reg, SUNXI_CCU_AON_BASE + APB_SPEC_CLK_REG);
+	udelay(100);
+	uart_dbg.uart_clk.parent_clk = hosc;
+	uart_dbg.baud_rate = UART_BAUDRATE_115200;
+	sunxi_serial_init(&uart_dbg);
 }
 
 static int abortboot_single_key(int bootdelay)
@@ -470,6 +499,25 @@ int cmd_boot(int argc, const char **argv)
 		return -1;
 	}
 
+	enable_supervisor_cctl();
+
+	/*
+	 * Work around the vendor sun300iw1 OpenSBI timer sanity check:
+	 * after a 60 s window it enters the "awbase abnormal" hang loop.
+	 * NOP the call to that handler in sbi_timer_event_start().
+	 */
+	{
+		volatile uint32_t *p = (volatile uint32_t *)(CONFIG_OPENSBI_LOAD_ADDR + 0x21ec);
+		if (*p == 0x408040efU) {
+			*p = 0x00000013U;
+			flush_dcache_range((uintptr_t)p, (uintptr_t)p + 4);
+			__asm__ volatile("fence.i" ::: "memory");
+			pr_info("boot: patched OpenSBI timer abnormal-call\n");
+		} else {
+			pr_info("boot: OpenSBI timer patch skipped (0x%08x)\n", *p);
+		}
+	}
+
 	/* Prepare the OpenSBI fw_dynamic_info structure (version 1, S-mode). */
 	info->magic = FW_DYNAMIC_INFO_MAGIC_VALUE;
 	info->version = FW_DYNAMIC_INFO_VERSION_1;
@@ -484,6 +532,7 @@ int cmd_boot(int argc, const char **argv)
 	pr_info("boot: fw_info  @ 0x%08x\n\n", CONFIG_FW_INFO_ADDR);
 
 	opensbi_entry = (void (*)(uint32_t, uint32_t, uint32_t))CONFIG_OPENSBI_LOAD_ADDR;
+	handoff_uart_to_opensbi();
 	opensbi_entry(0, (uint32_t)image.of_dest, CONFIG_FW_INFO_ADDR);
 
 	return 0;
@@ -493,6 +542,37 @@ const msh_command_entry commands[] = {
 	msh_define_command(boot),
 	msh_command_end,
 };
+
+
+/*
+ * On sun300iw1 the bootloader (boot0) copies the low 256 bytes of the
+ * hardware eFuse array into the DDR shadow at 0x80ffff00. Both the Linux
+ * sunxi-sid driver and the V821 WiFi RTOS (PHY calibration, MAC address,
+ * trims) read that shadow through the efuse_ram_reserved memory region.
+ * SyterKit boots without boot0, so populate it here while still in M-mode.
+ */
+static void populate_efuse_shadow(void)
+{
+	static const sunxi_sid_t sid = {
+		.base = 0x43006000U,
+		.size = 0x400U,
+	};
+	volatile uint32_t *shadow = (volatile uint32_t *)0x80ffff00U;
+	uint32_t i;
+	uint32_t v[4];
+
+	pr_info("SID: populating eFuse shadow at 0x80ffff00 from hardware\n");
+	for (i = 0; i < 0x100U; i += 4)
+		shadow[i / 4] = sunxi_efuse_read(&sid, i);
+	for (i = 0; i < 0x100U; i += 16) {
+		v[0] = shadow[(i + 0) / 4];
+		v[1] = shadow[(i + 4) / 4];
+		v[2] = shadow[(i + 8) / 4];
+		v[3] = shadow[(i + 12) / 4];
+		pr_info("SID %02x: %08x %08x %08x %08x\n", i, v[0], v[1], v[2], v[3]);
+	}
+	flush_dcache_range(0x80ffff00U, 0x80ffff00U + 0x100U);
+}
 
 /* 
  * main function for the bootloader. Initializes and sets up the system, loads the kernel and device tree binary from
@@ -524,6 +604,9 @@ int main(void)
 		pr_err("DRAM: initialization failed\n");
 		return -1;
 	}
+
+	/* Populate the DDR eFuse shadow used by Linux and the WiFi RTOS. */
+	populate_efuse_shadow();
 
 	/* Initialize the small memory allocator. */
 	malloc_init(CONFIG_HEAP_BASE, CONFIG_HEAP_SIZE);
