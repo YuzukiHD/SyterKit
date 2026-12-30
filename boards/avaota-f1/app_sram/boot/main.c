@@ -428,8 +428,7 @@ static void enable_supervisor_cctl(void)
 	pr_info("A27L2: mcache_ctl after CCTL_SUEN=0x%08x\n", mcache);
 }
 
-/* Match the OpenSBI sunxi_uart baud calculation: switch APB_SPEC back to HOSC
- * and reprogram the UART divider for the HOSC frequency OpenSBI expects. */
+/* Leave UART0 at a clean 115200 baud derived from HOSC for the next stage. */
 static void handoff_uart_to_opensbi(void)
 {
 	uint32_t st = readl(SUNXI_CCU_AON_BASE + PLL_FUNC_CFG_REG);
@@ -500,23 +499,6 @@ int cmd_boot(int argc, const char **argv)
 	}
 
 	enable_supervisor_cctl();
-
-	/*
-	 * Work around the vendor sun300iw1 OpenSBI timer sanity check:
-	 * after a 60 s window it enters the "awbase abnormal" hang loop.
-	 * NOP the call to that handler in sbi_timer_event_start().
-	 */
-	{
-		volatile uint32_t *p = (volatile uint32_t *)(CONFIG_OPENSBI_LOAD_ADDR + 0x21ec);
-		if (*p == 0x408040efU) {
-			*p = 0x00000013U;
-			flush_dcache_range((uintptr_t)p, (uintptr_t)p + 4);
-			__asm__ volatile("fence.i" ::: "memory");
-			pr_info("boot: patched OpenSBI timer abnormal-call\n");
-		} else {
-			pr_info("boot: OpenSBI timer patch skipped (0x%08x)\n", *p);
-		}
-	}
 
 	/* Prepare the OpenSBI fw_dynamic_info structure (version 1, S-mode). */
 	info->magic = FW_DYNAMIC_INFO_MAGIC_VALUE;
