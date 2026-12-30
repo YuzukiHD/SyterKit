@@ -26,8 +26,11 @@ KBUILD_CPPFLAGS := -I$(objtree)/include/generated \
 	-I$(srctree)/dts/include -include $(auto_header)
 KBUILD_CFLAGS := -nostdlib -nostdinc -ffreestanding -fno-builtin \
 	-fno-common -fno-stack-protector -ffunction-sections -fdata-sections \
-	-Wall
+	-fno-pie -fno-pic -Wall
 KBUILD_AFLAGS := $(KBUILD_CFLAGS)
+# GCC 15 defaults to gnu23 where bool is a keyword; keep the freestanding
+# C11 dialect the headers and code were written for.
+KBUILD_CFLAGS += -std=gnu11
 
 ifeq ($(CONFIG_OPTIMIZE_FOR_SIZE),y)
 KBUILD_CFLAGS += -Os

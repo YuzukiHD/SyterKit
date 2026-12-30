@@ -8,12 +8,15 @@
 #include <config.h>
 #include <log.h>
 #include <timer.h>
+#include <io.h>
+#include <cache.h>
 
 #include <common.h>
 #include <mmu.h>
 #include <malloc.h>
 #include <stdlib.h>
 #include <string.h>
+#include <lib/elf/elf.h>
 
 #include <cli/cli.h>
 #include <cli/cli_shell.h>
@@ -41,21 +44,36 @@
 
 static sunxi_dram_t dram;
 
-#define CONFIG_KERNEL_FILENAME "zImage"
-#define CONFIG_DTB_FILENAME    "sunxi.dtb"
-#define CONFIG_CMDLINE                                         \
-	"earlyprintk=uart8250,mmio32,0x02500C00 console=tty0 " \
-	"console=ttyAS3,115200 loglevel=8 initcall_debug=0 "   \
-	"root=/dev/mmcblk0p2 init=/init rdinit=/rdinit"        \
-	"partitions=boot@mmcblk0p1:rootfs@mmcblk0p2:rootfs_data@mmcblk0p3:UDISK@mmcblk0p4"
+#define CONFIG_OPENSBI_FILENAME "opensbi.bin"
+#define CONFIG_KERNEL_FILENAME  "Image"
+#define CONFIG_DTB_FILENAME     "sunxi.dtb"
+#define CONFIG_RTOS_FILENAME    "amp_rv0.bin"
+#define CONFIG_CMDLINE                                                       \
+	"console=ttyS0,115200 loglevel=8 root=/dev/mmcblk0p2 rootwait rw "   \
+	"init=/sbin/init"
 
 #define CONFIG_SDMMC_SPEED_TEST_SIZE 1024 // (unit: 512B sectors)
 
-#define CONFIG_DTB_LOAD_ADDR	(0x81008000)
-#define CONFIG_KERNEL_LOAD_ADDR (0x81800000)
-#define CONFIG_CONFIG_LOAD_ADDR (0x80008000)
-#define CONFIG_HEAP_BASE	(0x80800000)
-#define CONFIG_HEAP_SIZE	(16 * 1024 * 1024)
+/*
+ * V821 memory layout (64 MiB DRAM @ 0x80000000):
+ *   0x80400000  Linux Image (RV32 text_offset = 4 MiB from DRAM base)
+ *   0x80fc0000  OpenSBI fw_dynamic (0x40000 reserved by the DTS memreserve)
+ *   0x81000000  E907 RTOS amp_rv0.bin ELF segments (DTS rv_ddr_reserved)
+ *   0x81244000  amp_rv0.bin ELF copy left in the DTS fw-region for the
+ *               Linux sunxi remoteproc driver (e907_mem_fw)
+ *   0x81fd0000  fw_dynamic_info handed to OpenSBI in a2
+ *   0x81fe0000  device tree blob (room for OpenSBI fixups)
+ *   0x82000000  FatFs cache while loading (CONFIG_FATFS_CACHE_ADDR)
+ *   0x83000000  SyterKit heap while loading (outside Image/DTB/OpenSBI/cache)
+ */
+#define CONFIG_OPENSBI_LOAD_ADDR (0x80fc0000)
+#define CONFIG_FW_INFO_ADDR      (0x81fd0000)
+#define CONFIG_DTB_LOAD_ADDR     (0x81fe0000)
+#define CONFIG_KERNEL_LOAD_ADDR  (0x80400000)
+#define CONFIG_RTOS_LOAD_ADDR    (0x81244000)
+#define CONFIG_RTOS_LOAD_MAX     (0x200000)
+#define CONFIG_HEAP_BASE         (0x83000000)
+#define CONFIG_HEAP_SIZE         (8 * 1024 * 1024)
 
 #define CONFIG_DEFAULT_BOOTDELAY 0
 
@@ -63,9 +81,25 @@ static sunxi_dram_t dram;
 typedef struct {
 	uint8_t *dest;
 	uint8_t *of_dest;
+	uint8_t *sbi_dest;
 	char filename[FILENAME_MAX_LEN];
 	char of_filename[FILENAME_MAX_LEN];
+	char sbi_filename[FILENAME_MAX_LEN];
 } image_info_t;
+
+/* OpenSBI fw_dynamic_info (RV32: unsigned long is 32 bits) */
+struct fw_dynamic_info {
+	uint32_t magic;
+	uint32_t version;
+	uint32_t next_addr;
+	uint32_t next_mode;
+	uint32_t options;
+	uint32_t boot_hart;
+};
+
+#define FW_DYNAMIC_INFO_MAGIC_VALUE 0x4942534fU
+#define FW_DYNAMIC_INFO_VERSION_1   0x1U
+#define FW_DYNAMIC_INFO_NEXT_MODE_S 0x1U
 
 extern sunxi_serial_t uart_dbg;
 
@@ -95,7 +129,7 @@ static int fatfs_loadimage(char *filename, BYTE *dest)
 	do {
 		byte_read = 0;
 		fret = f_read(&file, (void *)(dest), byte_to_read, &byte_read);
-		dest += byte_to_read;
+		dest += byte_read;
 		total_read += byte_read;
 	} while (byte_read >= byte_to_read && fret == FR_OK);
 
@@ -118,6 +152,95 @@ open_fail:
 	return ret;
 }
 
+/*
+ * Load the E907 RTOS image (amp_rv0.bin) into the DTS fw-region, copy its
+ * ELF segments to their load addresses and start the E907 core, mirroring
+ * what Allwinner's U-Boot "bootrv" does for the Linux sunxi remoteproc
+ * driver:
+ *   - the ELF copy stays at fw-region (0x81244000) so the kernel remoteproc
+ *     driver can parse its resource table when it attaches (RPROC_DETACHED),
+ *   - the E907 runs the RTOS (WiFi PHY/RPMSG service + PM) from 0x81000000.
+ *
+ * E907 start sequence (sun300iw1): the core reset is RST_BUS_E907 at
+ * CCU_APP + 0x9c (key 0xA5690000, bit 0 released), the boot address is
+ * RV_CFG_STA_ADD_REG at 0x43030204.
+ */
+static int load_rtos_firmware(void)
+{
+	uint8_t *elf = (uint8_t *)CONFIG_RTOS_LOAD_ADDR;
+	Elf32_Ehdr *ehdr = (Elf32_Ehdr *)elf;
+	const uint32_t ccu_app = 0x42001000;
+	const uint32_t rv_cfg = 0x43030000;
+	uint32_t entry;
+	int i, segs = 0;
+
+	pr_info("FATFS: read %s addr=%x\n", CONFIG_RTOS_FILENAME, CONFIG_RTOS_LOAD_ADDR);
+	/* A zero tail keeps the ELF copy valid for the kernel fw-region parser. */
+	memset(elf, 0, CONFIG_RTOS_LOAD_MAX);
+	if (fatfs_loadimage(CONFIG_RTOS_FILENAME, elf))
+		return -1;
+
+	if (ehdr->e_ident[0] != 0x7f || ehdr->e_ident[1] != 'E' ||
+	    ehdr->e_ident[2] != 'L' || ehdr->e_ident[3] != 'F') {
+		pr_err("RTOS: %s is not an ELF image\n", CONFIG_RTOS_FILENAME);
+		return -1;
+	}
+
+	for (i = 0; i < ehdr->e_phnum; i++) {
+		Elf32_Phdr *phdr = (Elf32_Phdr *)(elf + ehdr->e_phoff + i * ehdr->e_phentsize);
+
+		if (phdr->p_type != PT_LOAD || phdr->p_memsz == 0)
+			continue;
+		if (phdr->p_offset + phdr->p_filesz > CONFIG_RTOS_LOAD_MAX ||
+		    phdr->p_vaddr + phdr->p_memsz > 0x81200000U) {
+			pr_err("RTOS: invalid ELF segment %d\n", i);
+			return -1;
+		}
+		memcpy((void *)phdr->p_vaddr, elf + phdr->p_offset, phdr->p_filesz);
+		if (phdr->p_memsz > phdr->p_filesz)
+			memset((void *)(phdr->p_vaddr + phdr->p_filesz), 0,
+			       phdr->p_memsz - phdr->p_filesz);
+		segs++;
+	}
+	if (!segs) {
+		pr_err("RTOS: no loadable segments in %s\n", CONFIG_RTOS_FILENAME);
+		return -1;
+	}
+
+	entry = ehdr->e_entry;
+	pr_info("RTOS: amp_rv0.bin entry 0x%08x (%d segment(s)), starting E907\n", entry, segs);
+
+	flush_dcache_range(CONFIG_RTOS_LOAD_ADDR, CONFIG_RTOS_LOAD_ADDR + CONFIG_RTOS_LOAD_MAX);
+	flush_dcache_range(0x81000000, 0x81200000);
+
+	/*
+	 * Same sequence as Allwinner U-Boot's sunxi_e907_clock_reset() /
+	 * sunxi_e907_clock_init() on sun300iw1:
+	 *   CCU_APP + 0x80  BUS_CLK_GATING0  bit 0 = riscv_cfg gate
+	 *   CCU_APP + 0x90  BUS_Reset0       bit 0 = rv_cfg_rst, bit 1 = rv_sys_apb_rst
+	 *   CCU_APP + 0x9c  E907_RSTN        key 0xA5690000/0xA5690001
+	 *   RV_CFG  + 0x204 E907_STA_ADD_REG boot address
+	 */
+	uint32_t reg;
+
+	/* sunxi_e907_clock_reset: gate rv_cfg clock, assert resets */
+	writel(readl(ccu_app + 0x80) & ~(1U << 0), ccu_app + 0x80);
+	writel(readl(ccu_app + 0x90) & ~((1U << 0) | (1U << 1)), ccu_app + 0x90);
+	writel(0xa5690000U, ccu_app + 0x9c);
+	udelay(10);
+
+	/* sunxi_e907_clock_init: release resets, re-gate clock, set entry, boot */
+	reg = readl(ccu_app + 0x90);
+	writel(reg | (1U << 0) | (1U << 1), ccu_app + 0x90);
+	reg = readl(ccu_app + 0x80);
+	writel(reg | (1U << 0), ccu_app + 0x80);
+	writel(entry, rv_cfg + 0x204);
+	writel(0xa5690001U, ccu_app + 0x9c);
+	udelay(100);
+
+	return 0;
+}
+
 static int load_sdcard(image_info_t *image)
 {
 	FATFS fs;
@@ -135,6 +258,12 @@ static int load_sdcard(image_info_t *image)
 		pr_debug("FATFS: mount OK\n");
 	}
 
+	/* load OpenSBI */
+	pr_info("FATFS: read %s addr=%x\n", image->sbi_filename, (uint32_t)image->sbi_dest);
+	ret = fatfs_loadimage(image->sbi_filename, image->sbi_dest);
+	if (ret)
+		return ret;
+
 	/* load DTB */
 	pr_info("FATFS: read %s addr=%x\n", image->of_filename, (uint32_t)image->of_dest);
 	ret = fatfs_loadimage(image->of_filename, image->of_dest);
@@ -144,6 +273,11 @@ static int load_sdcard(image_info_t *image)
 	/* load Kernel */
 	pr_info("FATFS: read %s addr=%x\n", image->filename, (uint32_t)image->dest);
 	ret = fatfs_loadimage(image->filename, image->dest);
+	if (ret)
+		return ret;
+
+	/* load and start the E907 RTOS image before leaving FATFS */
+	ret = load_rtos_firmware();
 	if (ret)
 		return ret;
 
@@ -206,7 +340,7 @@ static int update_dtb_for_linux(uint32_t dram_size)
 
 	pr_debug("FDT dtb size = %d\n", size);
 
-	if ((ret = fdt_increase_size(image.of_dest, 512)) != 0) {
+	if ((ret = fdt_increase_size(image.of_dest, 0x2000)) != 0) {
 		pr_err("FDT: device tree increase error: %s\n", fdt_strerror(ret));
 		goto _error;
 	}
@@ -233,25 +367,32 @@ static int update_dtb_for_linux(uint32_t dram_size)
 	int chosen_node = fdt_find_or_add_subnode(image.of_dest, 0, "chosen");
 
 	len = 0;
-	/* Get bootargs string */
-	char *bootargs_str = (void *)fdt_getprop(image.of_dest, chosen_node, "bootargs", &len);
-	if (bootargs_str == NULL) {
-		bootargs_str = (char *)malloc(strlen(CONFIG_CMDLINE) + 1);
-		bootargs_str[0] = '\0';
-	} else {
-		strcat(bootargs_str, " ");
+	/* Get the existing bootargs string (if any) and append our cmdline */
+	char *old_bootargs = (void *)fdt_getprop(image.of_dest, chosen_node, "bootargs", &len);
+	static char bootargs_buf[512];
+	size_t pos = 0;
+	const char *src;
+
+	if (old_bootargs && old_bootargs[0]) {
+		src = skip_spaces(old_bootargs);
+		while (*src && pos < sizeof(bootargs_buf) - 1)
+			bootargs_buf[pos++] = *src++;
+		if (pos && pos < sizeof(bootargs_buf) - 1)
+			bootargs_buf[pos++] = ' ';
 	}
+	src = CONFIG_CMDLINE;
+	while (*src && pos < sizeof(bootargs_buf) - 1)
+		bootargs_buf[pos++] = *src++;
+	bootargs_buf[pos] = '\0';
 
-	strcat(bootargs_str, CONFIG_CMDLINE);
-
-	pr_info("Kernel cmdline = [%s]\n", bootargs_str);
+	pr_info("Kernel cmdline = [%s]\n", bootargs_buf);
 
 _add_dts_size:
 	/* Modify bootargs string */
-	ret = fdt_setprop_string(image.of_dest, chosen_node, "bootargs", skip_spaces(bootargs_str));
+	ret = fdt_setprop_string(image.of_dest, chosen_node, "bootargs", bootargs_buf);
 	if (ret == -FDT_ERR_NOSPACE) {
-		pr_debug("FDT: FDT_ERR_NOSPACE, Size = %d, Increase Size = %d\n", size, 512);
-		ret = fdt_increase_size(image.of_dest, 512);
+		pr_debug("FDT: FDT_ERR_NOSPACE, Size = %d, Increase Size = %d\n", size, 0x2000);
+		ret = fdt_increase_size(image.of_dest, 0x2000);
 		if (!ret) {
 			goto _add_dts_size;
 		} else {
@@ -312,24 +453,38 @@ msh_declare_command(boot);
 msh_define_help(boot, "boot to linux", "Usage: boot\n");
 int cmd_boot(int argc, const char **argv)
 {
-	/* Initialize variables for kernel entry point and SD card access. */
-	uint32_t entry_point = 0;
-	void (*kernel_entry)(int zero, int arch, uint32_t params);
+	struct fw_dynamic_info *info = (struct fw_dynamic_info *)CONFIG_FW_INFO_ADDR;
+	void (*opensbi_entry)(uint32_t hartid, uint32_t dtb, uint32_t fw_info);
 
-	/* Set up boot parameters for the kernel. */
-	if (zImage_loader((uint8_t *)image.dest, &entry_point)) {
-		pr_err("boot setup failed\n");
-		abort();
+	/* Sanity check the RISC-V Linux Image header loaded from the SD card. */
+	uint8_t *img = image.dest;
+	uint32_t image_magic = *(uint32_t *)(img + 0x30);
+	uint32_t text_offset = *(uint32_t *)(img + 0x08);
+	uint32_t image_size = *(uint32_t *)(img + 0x10);
+
+	pr_info("Linux Image: code0=0x%08x magic=0x%08x text_offset=0x%x size=0x%x\n",
+		*(uint32_t *)img, image_magic, text_offset, image_size);
+
+	if (image_magic != 0x43534952U) {
+		pr_err("boot: invalid RISC-V Linux Image magic (expected 'RISC')\n");
+		return -1;
 	}
 
-	pr_info("enable kernel smp ok...\n");
+	/* Prepare the OpenSBI fw_dynamic_info structure (version 1, S-mode). */
+	info->magic = FW_DYNAMIC_INFO_MAGIC_VALUE;
+	info->version = FW_DYNAMIC_INFO_VERSION_1;
+	info->next_addr = (uint32_t)image.dest;
+	info->next_mode = FW_DYNAMIC_INFO_NEXT_MODE_S;
+	info->options = 0;
+	info->boot_hart = 0;
 
-	/* Debug message to indicate the kernel address that the system is jumping to. */
-	pr_info("jump to kernel address: 0x%x\n\n", image.dest);
+	pr_info("boot: kernel   @ 0x%08x\n", (uint32_t)image.dest);
+	pr_info("boot: dtb      @ 0x%08x\n", (uint32_t)image.of_dest);
+	pr_info("boot: opensbi  @ 0x%08x\n", CONFIG_OPENSBI_LOAD_ADDR);
+	pr_info("boot: fw_info  @ 0x%08x\n\n", CONFIG_FW_INFO_ADDR);
 
-	/* Jump to the kernel entry point. */
-	kernel_entry = (void (*)(int, int, uint32_t))entry_point;
-	kernel_entry(0, ~0, (uint32_t)image.of_dest);
+	opensbi_entry = (void (*)(uint32_t, uint32_t, uint32_t))CONFIG_OPENSBI_LOAD_ADDR;
+	opensbi_entry(0, (uint32_t)image.of_dest, CONFIG_FW_INFO_ADDR);
 
 	return 0;
 }
@@ -379,11 +534,13 @@ int main(void)
 	/* Clear the image_info_t struct. */
 	memset(&image, 0, sizeof(image_info_t));
 
-	/* Set the destination address for the device tree binary (DTB), kernel image, and configuration data. */
+	/* Set the destination addresses for OpenSBI, DTB and kernel image. */
+	image.sbi_dest = (uint8_t *)CONFIG_OPENSBI_LOAD_ADDR;
 	image.of_dest = (uint8_t *)CONFIG_DTB_LOAD_ADDR;
 	image.dest = (uint8_t *)CONFIG_KERNEL_LOAD_ADDR;
 
-	/* Copy the filenames for the DTB, kernel image, and configuration data. */
+	/* Copy the filenames for OpenSBI, DTB and kernel image. */
+	strcpy(image.sbi_filename, CONFIG_OPENSBI_FILENAME);
 	strcpy(image.filename, CONFIG_KERNEL_FILENAME);
 	strcpy(image.of_filename, CONFIG_DTB_FILENAME);
 
